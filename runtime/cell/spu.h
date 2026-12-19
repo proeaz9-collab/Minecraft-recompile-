@@ -4,11 +4,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { SPU_LS_SIZE = 256 * 1024, SPU_IN_CAPACITY = 4 };
+enum { SPU_LS_SIZE = 256 * 1024, SPU_IN_CAPACITY = 4, SPU_DMA_LIST_BYTES = 16 * 1024 };
 typedef enum {
     SPU_CONTINUE, SPU_STOPPED, SPU_WAIT_INPUT, SPU_WAIT_OUTPUT,
     SPU_BAD_OPCODE, SPU_BAD_CHANNEL, SPU_BAD_PC, SPU_BUDGET,
-    SPU_BAD_DMA, SPU_UNSUPPORTED_DMA, SPU_WAIT_TAG, SPU_WAIT_EVENT
+    SPU_BAD_DMA, SPU_UNSUPPORTED_DMA, SPU_WAIT_TAG, SPU_WAIT_EVENT, SPU_WAIT_LIST
 } SpuResult;
 
 /* Resolve an entire mapped (readable for GET, writable for PUT) span.
@@ -22,11 +22,17 @@ typedef struct { uint64_t ea; const uint8_t *bytes; size_t size; } SpuDmaWrite;
  * unchanged. Source pointers are valid only for the duration of the call. */
 typedef bool (*SpuDmaWriteList)(void *context,const SpuDmaWrite *writes,size_t count);
 typedef struct {
+    uint8_t items[SPU_DMA_LIST_BYTES];
+    uint32_t at, size, cursor, eah, tag;
+    bool active;
+} SpuDmaReadResume;
+typedef struct {
     SpuDmaResolve resolve;
     SpuDmaWriteList write_list;
     void *context;
-    uint32_t lsa, eah, eal, size, tag, mask, tag_status;
-    bool wait_any, tag_ready;
+    uint32_t lsa, eah, eal, size, tag, mask, tag_status, list_notify;
+    bool wait_any, wait_all, tag_ready, allow_read_resume;
+    SpuDmaReadResume read_resume;
 } SpuMfc;
 
 typedef struct {
@@ -45,6 +51,10 @@ typedef struct {
 void spu_reset(Spu *s); /* clears the DMA binding */
 void spu_attach_dma(Spu *s, SpuDmaResolve resolve, void *context);
 void spu_attach_dma_with_list(Spu *s, SpuDmaResolve resolve, SpuDmaWriteList write_list, void *context);
+/* Opt in only when a worker may be discarded on a fault after a visible local
+ * list element. Public LV2 group DMA stays transactional at the PPU boundary. */
+void spu_enable_cooperative_list_resume(Spu *s);
+bool spu_has_pending_dma(const Spu *s);
 bool spu_load(Spu *s, uint32_t ls_address, const void *bytes, size_t length);
 bool spu_send(Spu *s, uint32_t word); /* host -> guest */
 bool spu_receive(Spu *s, uint32_t *word); /* guest -> host */

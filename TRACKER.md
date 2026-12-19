@@ -833,3 +833,14 @@ run. The original SPU fixture observes mailbox and tag events and the
 compiled PPU DMA test waits on a tag event before reading the tag reply.
 The Cell suite covers masked arrival, re-arming, acknowledgement of
 multiple events and absence of a new edge while the source stays ready.
+
+58. **Local: cooperative pause and acknowledgement of one SPU GET list.**
+The public LV2 worker opts into one validated, snapshotted GET list at a
+time. A non-final stall-marked element becomes visible in local store
+before the list reports its event and tag status. Acknowledgement resumes
+only the stalled tag. The tag is outstanding while paused, and a STOP
+with an unfinished command or a later read fault discards the worker and
+the whole staged PPU transaction. The Cell suite checks repeated pauses,
+incorrect acknowledgements, a pending tag query, and an ignored final
+stall. The compiled PPU test covers valid pause/resume and both group
+rollback paths. Parallel queues and PUT list pauses remain unimplemented.

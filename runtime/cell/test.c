@@ -481,8 +481,9 @@ static void test_dma_read_list(void) {
     assert(dma(0x44,0x400,UINT64_C(0x2a0003fff0),24,4)==SPU_BAD_DMA);
     assert(dma(0x44,SPU_LS_SIZE-32,list_ea,24,4)==SPU_BAD_DMA);
     assert(dma(0x44,0x180,list_ea,24,4)==SPU_BAD_DMA); /* overlaps its list */
-    list_read_item(0x190,0x80000020u,0x10);
+    list_read_item(0x180,0x80000010u,0x30);
     assert(dma(0x44,0x400,list_ea,24,4)==SPU_UNSUPPORTED_DMA);
+    list_read_item(0x180,16,0x30);
     list_read_item(0x190,0x00008020u,0x10);
     assert(dma(0x44,0x400,list_ea,24,4)==SPU_BAD_DMA);
     list_read_item(0x190,32,0x12);
@@ -496,6 +497,48 @@ static void test_dma_read_list(void) {
     assert(dma(0x44,0x400,list_ea,24,4)==SPU_BAD_DMA);
     assert(s.pc==0x100 && bank.reads==12 && !s.mfc.tag_ready);
     assert(!memcmp(s.ls+0x400,unchanged,sizeof unchanged));
+}
+static void test_dma_pause_read_list(void) {
+    const uint64_t list_ea=UINT64_C(0x2a00000180);
+    ListReadBank bank={0};
+    spu_reset(&s);
+    spu_attach_dma(&s,resolve_list_read,&bank);
+    spu_enable_cooperative_list_resume(&s);
+    for(unsigned i=0;i<64;i++)bank.bytes[i]=(uint8_t)(13+3*i);
+    memset(s.ls+0x400,0x7e,64);
+    list_read_item(0x180,0x80000010u,0x30);
+    list_read_item(0x188,0x80000004u,0x04);
+    list_read_item(0x190,0x80000020u,0x10); /* a final stall flag is ignored */
+    assert(write_ch(1,3)==SPU_CONTINUE);
+    assert(dma(0x45,0x400,list_ea,24,4)==SPU_CONTINUE);
+    assert(bank.reads==1 && spu_has_pending_dma(&s));
+    assert(!memcmp(s.ls+0x400,bank.bytes+0x30,16) && s.ls[0x414]==0x7e);
+    assert(channel_op(0xf,21,0)==SPU_CONTINUE && s.reg[1][0]==0);
+    assert(channel_op(0xf,25,0)==SPU_CONTINUE && s.reg[1][0]==1);
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==2);
+    assert(channel_op(0xd,25,0)==SPU_CONTINUE && s.reg[1][0]==0x10);
+    assert(channel_op(0xd,25,99)==SPU_WAIT_LIST && s.pc==0x100 && s.reg[1][0]==99);
+    assert(write_ch(2,2)==SPU_CONTINUE && write_ch(21,0x40)==SPU_UNSUPPORTED_DMA);
+    assert(write_ch(26,5)==SPU_CONTINUE && bank.reads==1); /* another tag cannot resume */
+    assert(write_ch(22,0x30)==SPU_CONTINUE && write_ch(23,0)==SPU_CONTINUE);
+    assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==0x20); /* tag 4 outstanding */
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==1);
+    assert(write_ch(2,1)==SPU_CONTINUE && write_ch(23,2)==SPU_CONTINUE);
+    assert(channel_op(0xf,23,0)==SPU_CONTINUE && s.reg[1][0]==0);
+    assert(channel_op(0xd,24,99)==SPU_WAIT_TAG);
+    assert(write_ch(17,0)==SPU_CONTINUE && write_ch(20,9)==SPU_CONTINUE);
+    list_read_item(0x188,0,0); /* the in-flight command keeps its validated descriptors */
+    assert(write_ch(26,4)==SPU_CONTINUE && bank.reads==2 && spu_has_pending_dma(&s));
+    assert(!memcmp(s.ls+0x414,bank.bytes+4,4) && s.ls[0x413]==0x7e && s.ls[0x420]==0x7e);
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==2);
+    assert(channel_op(0xd,25,0)==SPU_CONTINUE && s.reg[1][0]==0x10);
+    assert(channel_op(0xd,24,99)==SPU_WAIT_TAG && write_ch(2,2)==SPU_CONTINUE);
+    assert(write_ch(26,4)==SPU_CONTINUE && bank.reads==3 && !spu_has_pending_dma(&s));
+    assert(!memcmp(s.ls+0x420,bank.bytes+0x10,32));
+    assert(channel_op(0xf,25,0)==SPU_CONTINUE && s.reg[1][0]==0);
+    assert(channel_op(0xf,21,0)==SPU_CONTINUE && s.reg[1][0]==16);
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==1);
+    assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==0x30);
 }
 static void test_dma_write_list(void) {
     uint8_t init[96], want[96], src[80];
@@ -648,7 +691,7 @@ int main(void) {
     test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip(); test_dma_ordered_commands();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_read_list();
-    test_dma_write_list(); test_dma_tag_channels(); test_event_channels();
-    puts("cell: 22 SPU/MFC/LV2/CellPad test groups passed");
+    test_dma_pause_read_list(); test_dma_write_list(); test_dma_tag_channels(); test_event_channels();
+    puts("cell: 23 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

@@ -28,7 +28,9 @@ static const char whole[]="/app_home/whole.elf",narrow[]="/app_home/narrow.elf",
                   insert[]="/app_home/insert.elf",insertlate[]="/app_home/insertlate.elf",
                   gather[]="/app_home/gather.elf",gatherbad[]="/app_home/gatherbad.elf",
                   scatter[]="/app_home/scatter.elf",scatterbad[]="/app_home/scatterbad.elf",
-                  scatterlate[]="/app_home/scatterlate.elf";
+                  scatterlate[]="/app_home/scatterlate.elf",
+                  paused[]="/app_home/paused.elf",pausedbad[]="/app_home/pausedbad.elf",
+                  pausedstop[]="/app_home/pausedstop.elf";
 
 static inline u32 reserve(volatile u32 *at){
     u32 value;
@@ -106,6 +108,8 @@ unsigned long guest_entry(void){
     if(failed(gatherbad,ea,ea))return 27;
     if(failed(scatterbad,ea,ea))return 28;
     if(failed(scatterlate,ea,ea))return 29;
+    if(failed(pausedbad,ea,ea))return 40;
+    if(failed(pausedstop,ea,ea))return 41;
     u32 g,one,two,out=TAG,cause=TAG;
     reset();
     if(create(&g,2) || prep(&one,g,0,whole,ea,ea) || prep(&two,g,1,narrow,ea,ea+4))return 16;
@@ -126,5 +130,7 @@ unsigned long guest_entry(void){
     if(listed)return listed+5;
     const unsigned written=insert_case(scatter,ea,0xa1b2c3d4u);
     if(written)return written+10;
+    const unsigned resumed=insert_case(paused,ea,0x55660be9u);
+    if(resumed)return resumed+20;
     return 42;
 }

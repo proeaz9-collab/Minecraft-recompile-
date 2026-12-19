@@ -25,15 +25,32 @@ def encode(mode):
     code.extend([rr(0x10d,11,28),0x102])
     return code
 
-def gather_code(bad):
-    code = [il(19,0x180), il(20,16), il(21,4)]  # Two big-endian size/EA descriptors.
-    if bad:
+def gather_code(mode):
+    pause=mode.startswith('pause')
+    code = [il(19,0x180), il(21,4)]  # Two big-endian size/EA descriptors.
+    code += [imm(0x208,20,0x8000),imm(0x304,20,16)] if pause else [il(20,16)]
+    if mode.endswith('bad'):
         code += [imm(0x208,24,0xf100), imm(0x304,24,4)]
     else:
         code += [(0xe0<<21)|(20<<14)|(3<<7)|24]  # ai $24,$3,20 (a word in the guard).
     for source, byte in ((3,4),(21,8),(24,12)):
         code += [rr(0x1f6,22,19,byte), shufb(20,source,20,22)]
-    code += [rr(0x120,20,19)] + get_code(0x45,19)
+    code += [rr(0x120,20,19)]
+    if pause:
+        code += [il(26,2),rr(0x10d,26,1)]
+    code += get_code(0x45,19)
+    if pause:
+        code += [
+            rr(0x1a0,24,7), (0x108<<21)|(2<<7)|24, 0xffffffff, # first quad visible
+            rr(0xd,25,0), (0xe0<<21)|(1022<<14)|(25<<7)|25,
+            (0x100<<21)|(2<<7)|25, 0xffffffff, # event must be 0x02
+            rr(0xd,25,25), (0xe0<<21)|(1022<<14)|(25<<7)|25,
+            (0x100<<21)|(2<<7)|25, 0xffffffff, # stalled tag 1 has bit 0x02
+            il(26,2), rr(0x10d,26,2),
+        ]
+        if mode=='pause-stop':
+            return code + [il(26,42),rr(0x10d,26,28),0x102] # exits with unfinished DMA
+        code += [il(26,1),rr(0x10d,26,26)] # resume tag 1
     code += [
         rr(0x1a0,24,7,1), # The short result begins four bytes into the next quad.
         imm(0x208,19,0x0405), imm(0x304,19,0x0607), shufb(24,24,24,19),
@@ -56,7 +73,7 @@ def scatter_code(bad,pc):
     return code + [rr(0x120,20,19),rr(0x10d,19,18),il(10,0x26),rr(0x10d,10,21)]
 
 def encode_insert(fail, gather=None, scatter=None):
-    code=(get_code(0x41) if gather is None else gather_code(gather=="bad"))+[
+    code=(get_code(0x41) if gather is None else gather_code(gather))+[
         rr(0x1a0,11,7), il(13,0x0be9),
         rr(0x1f4,14,7,1), shufb(11,13,11,14),  # byte 1
         il(12,7), rr(0x1d5,14,7,12), shufb(11,13,11,14),  # aligned bytes 6-7
@@ -94,6 +111,8 @@ if __name__=='__main__':
         d.joinpath(name+'.elf').write_bytes(build(encode_insert(name=='insertlate')))
     for name in ('gather','gatherbad'):
         d.joinpath(name+'.elf').write_bytes(build(encode_insert(False,'bad' if name=='gatherbad' else 'ok')))
+    for name, mode in (('paused','pause'),('pausedbad','pause-bad'),('pausedstop','pause-stop')):
+        d.joinpath(name+'.elf').write_bytes(build(encode_insert(False,mode)))
     for name in ('scatter','scatterbad','scatterlate'):
         d.joinpath(name+'.elf').write_bytes(build(encode_insert(name=='scatterlate',
             scatter='bad' if name=='scatterbad' else 'ok')))
