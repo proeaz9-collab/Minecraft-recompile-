@@ -3,6 +3,8 @@
 #include <string.h>
 
 enum { OUT_MBOX = 28, IN_MBOX = 29, PC_MASK = SPU_LS_SIZE - 4, Q_MASK = SPU_LS_SIZE - 16 };
+enum { EVENT_STATUS = 0, EVENT_WR_MASK = 1, EVENT_ACK = 2, EVENT_RD_MASK = 11,
+       EVENT_DMA_TAG = 0x01, EVENT_IN_MBOX = 0x10 };
 enum {
     MFC_RD_TAG_MASK = 12, MFC_LSA = 16, MFC_EAH, MFC_EAL, MFC_SIZE, MFC_TAG_ID,
     MFC_CMD, MFC_WR_TAG_MASK, MFC_WR_TAG_UPDATE, MFC_RD_TAG_STAT
@@ -186,10 +188,17 @@ static SpuResult mfc_execute(Spu *s, uint32_t cmd) {
     return SPU_CONTINUE;
 }
 
-static void mfc_report(SpuMfc *m) {
+static void post_event(Spu *s,uint32_t bit) {
+    if (!(s->events_pending & bit) && (s->event_mask & bit)) s->event_ready = true;
+    s->events_pending |= bit;
+}
+
+static void mfc_report(Spu *s) {
+    SpuMfc *m = &s->mfc;
     /* Synchronous mode never has a transfer queued; selected tags are idle.
      * Read-tag-status holds one snapshot until read or a newer reply arrives. */
     m->tag_status = m->mask;
+    if (!m->tag_ready) post_event(s,EVENT_DMA_TAG);
     m->tag_ready = true;
     m->wait_any = false;
 }
@@ -204,14 +213,14 @@ static SpuResult mfc_write(Spu *s, unsigned ch, uint32_t v) {
         case MFC_CMD: return mfc_execute(s, v);
         case MFC_WR_TAG_MASK:
             m->mask = v;
-            if (m->wait_any && v) mfc_report(m);
+            if (m->wait_any && v) mfc_report(s);
             break;
         case MFC_WR_TAG_UPDATE:
             if (v > 2) return SPU_BAD_DMA;
             /* Any (1) requires at least one selected tag; all (2) and
              * immediate (0) are satisfied even with an empty mask. */
             if (v == 1 && !m->mask) m->wait_any = true;
-            else mfc_report(m);
+            else mfc_report(s);
             break;
         default: return SPU_BAD_CHANNEL;
     }
@@ -219,6 +228,14 @@ static SpuResult mfc_write(Spu *s, unsigned ch, uint32_t v) {
 }
 static SpuResult channel_read(Spu *s, unsigned ch, uint32_t *out) {
     switch (ch) {
+        case EVENT_STATUS:
+            if (!s->event_ready) return SPU_WAIT_EVENT;
+            *out = s->events_pending & s->event_mask;
+            s->event_ready = false;
+            return SPU_CONTINUE;
+        case EVENT_RD_MASK:
+            *out = s->event_mask;
+            return SPU_CONTINUE;
         case IN_MBOX:
             if (!s->in_used) return SPU_WAIT_INPUT;
             *out = s->in[s->in_head];
@@ -236,8 +253,28 @@ static SpuResult channel_read(Spu *s, unsigned ch, uint32_t *out) {
         default: return SPU_BAD_CHANNEL;
     }
 }
+static SpuResult channel_write(Spu *s,unsigned ch,uint32_t value) {
+    switch (ch) {
+        case EVENT_WR_MASK:
+            s->event_mask = value;
+            if (s->events_pending & s->event_mask) s->event_ready = true;
+            return SPU_CONTINUE;
+        case EVENT_ACK:
+            s->events_pending &= ~value;
+            if (s->events_pending & s->event_mask) s->event_ready = true;
+            return SPU_CONTINUE;
+        case OUT_MBOX:
+            if (s->out_full) return SPU_WAIT_OUTPUT;
+            s->out = value; s->out_full = true;
+            return SPU_CONTINUE;
+        default:
+            return mfc_write(s,ch,value);
+    }
+}
 static SpuResult channel_count(const Spu *s, unsigned ch, uint32_t *out) {
     switch (ch) {
+        case EVENT_STATUS: *out = s->event_ready; break;
+        case EVENT_WR_MASK: case EVENT_ACK: case EVENT_RD_MASK: *out = 1; break;
         case IN_MBOX: *out = s->in_used; break;
         case OUT_MBOX: *out = !s->out_full; break;
         case MFC_RD_TAG_STAT: *out = s->mfc.tag_ready; break;
@@ -265,6 +302,7 @@ bool spu_load(Spu *s, uint32_t addr, const void *p, size_t n) {
 }
 bool spu_send(Spu *s, uint32_t x) {
     if (s->in_used == SPU_IN_CAPACITY) return false;
+    if (!s->in_used) post_event(s,EVENT_IN_MBOX);
     s->in[(s->in_head + s->in_used) % SPU_IN_CAPACITY] = x;
     s->in_used++;
     return true;
@@ -365,13 +403,8 @@ SpuResult spu_step(Spu *s) {
         if (result != SPU_CONTINUE) return result;
         scalar(s->reg[t], value);
     } else if (op == 0x10d && b == 0) {
-        if (a == OUT_MBOX) {
-            if (s->out_full) return SPU_WAIT_OUTPUT;
-            s->out = s->reg[t][0]; s->out_full = true;
-        } else {
-            SpuResult result = mfc_write(s, a, s->reg[t][0]);
-            if (result != SPU_CONTINUE) return result;
-        }
+        SpuResult result = channel_write(s,a,s->reg[t][0]);
+        if (result != SPU_CONTINUE) return result;
     } else if (op == 0xf && b == 0) {
         uint32_t value;
         SpuResult result = channel_count(s, a, &value);

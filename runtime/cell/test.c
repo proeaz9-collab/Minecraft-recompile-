@@ -553,6 +553,43 @@ static void test_dma_tag_channels(void) {
     assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==mask);
 }
 
+static void test_event_channels(void) {
+    const uint32_t mailbox=0x10u,tag=1u,mask=mailbox|tag, tags=0x40000004u;
+    spu_reset(&s);
+    assert(channel_op(0xd,11,99)==SPU_CONTINUE && s.reg[1][0]==0);
+    assert(channel_op(0xf,11,0)==SPU_CONTINUE && s.reg[1][0]==1);
+    assert(spu_send(&s,40) && spu_send(&s,41)); /* pending before enabling */
+    assert(channel_op(0xf,0,0)==SPU_CONTINUE && s.reg[1][0]==0);
+    assert(write_ch(1,mask)==SPU_CONTINUE);
+    assert(channel_op(0xd,11,0)==SPU_CONTINUE && s.reg[1][0]==mask);
+    assert(channel_op(0xf,0,0)==SPU_CONTINUE && s.reg[1][0]==1);
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==mailbox);
+    assert(channel_op(0xd,0,99)==SPU_WAIT_EVENT && s.pc==0x100 && s.reg[1][0]==99);
+    assert(write_ch(2,mailbox)==SPU_CONTINUE);
+    assert(channel_op(0xd,0,99)==SPU_WAIT_EVENT); /* nonempty is not a new edge */
+    assert(channel_op(0xd,29,0)==SPU_CONTINUE && s.reg[1][0]==40);
+    assert(channel_op(0xd,29,0)==SPU_CONTINUE && s.reg[1][0]==41);
+    assert(spu_send(&s,42));
+    assert(write_ch(1,0)==SPU_CONTINUE);
+    assert(channel_op(0xf,0,0)==SPU_CONTINUE && s.reg[1][0]==1);
+    assert(channel_op(0xd,0,99)==SPU_CONTINUE && s.reg[1][0]==0); /* queued count, now masked */
+    assert(write_ch(2,mailbox)==SPU_CONTINUE && write_ch(1,mask)==SPU_CONTINUE);
+    assert(channel_op(0xd,0,99)==SPU_WAIT_EVENT);
+    assert(channel_op(0xd,29,0)==SPU_CONTINUE && s.reg[1][0]==42);
+    assert(spu_send(&s,43));
+    assert(write_ch(22,tags)==SPU_CONTINUE && write_ch(23,2)==SPU_CONTINUE);
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==mask);
+    assert(write_ch(2,tag)==SPU_CONTINUE); /* another enabled event remains */
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==mailbox);
+    assert(write_ch(2,mailbox)==SPU_CONTINUE && write_ch(23,2)==SPU_CONTINUE);
+    assert(channel_op(0xd,0,99)==SPU_WAIT_EVENT); /* tag reply was already ready */
+    assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==tags);
+    assert(write_ch(23,2)==SPU_CONTINUE);
+    assert(channel_op(0xd,0,0)==SPU_CONTINUE && s.reg[1][0]==tag);
+    assert(write_ch(2,tag)==SPU_CONTINUE && channel_op(0xd,0,99)==SPU_WAIT_EVENT);
+    assert(channel_op(0xd,29,0)==SPU_CONTINUE && s.reg[1][0]==43);
+}
+
 /* Enter the same syscall adapter used by the translated iOS guest. */
 static uint64_t memcall(PpuState *p,uint32_t n,uint64_t a,uint64_t b,uint64_t c) {
     p->r[11]=n; p->r[3]=a; p->r[4]=b; p->r[5]=c;
@@ -611,7 +648,7 @@ int main(void) {
     test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip(); test_dma_ordered_commands();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_read_list();
-    test_dma_write_list(); test_dma_tag_channels();
-    puts("cell: 21 SPU/MFC/LV2/CellPad test groups passed");
+    test_dma_write_list(); test_dma_tag_channels(); test_event_channels();
+    puts("cell: 22 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

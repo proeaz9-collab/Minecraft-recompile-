@@ -71,7 +71,11 @@ def encode_insert(fail, gather=None, scatter=None):
         rr(0x10d,10,19),  # The SDK ordering helpers submit zero transfer operands.
         il(10,0xc0), rr(0x10d,10,21), il(10,0xc8), rr(0x10d,10,21),
         il(10,0xcc), rr(0x10d,10,21),
-        il(10,2), rr(0x10d,10,22), rr(0x10d,10,23), rr(0xd,12,24),
+        il(10,1), rr(0x10d,10,1), # enable tag-group status events.
+        il(10,2), rr(0x10d,10,22), rr(0x10d,10,23), rr(0xd,12,0),
+        (0xe0<<21)|(1023<<14)|(12<<7)|12, # ai $12,$12,-1: only the tag event.
+        (0x100<<21)|(2<<7)|12, 0xffffffff,
+        il(10,1), rr(0x10d,10,2), rr(0xd,12,24), # acknowledge, then read tag reply.
         (0xe0<<21)|(1022<<14)|(12<<7)|12, # ai $12,$12,-2: exactly the selected tag.
         (0x100<<21)|(2<<7)|12, 0xffffffff, # brz $12,+8; unexpected status faults.
     ]

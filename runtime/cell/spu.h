@@ -8,7 +8,7 @@ enum { SPU_LS_SIZE = 256 * 1024, SPU_IN_CAPACITY = 4 };
 typedef enum {
     SPU_CONTINUE, SPU_STOPPED, SPU_WAIT_INPUT, SPU_WAIT_OUTPUT,
     SPU_BAD_OPCODE, SPU_BAD_CHANNEL, SPU_BAD_PC, SPU_BUDGET,
-    SPU_BAD_DMA, SPU_UNSUPPORTED_DMA, SPU_WAIT_TAG
+    SPU_BAD_DMA, SPU_UNSUPPORTED_DMA, SPU_WAIT_TAG, SPU_WAIT_EVENT
 } SpuResult;
 
 /* Resolve an entire mapped (readable for GET, writable for PUT) span.
@@ -34,9 +34,10 @@ typedef struct {
     /* Each register has four architectural words, most significant first. */
     uint32_t reg[128][4];
     uint32_t pc, in[SPU_IN_CAPACITY], out;
+    uint32_t events_pending, event_mask;
     unsigned in_head, in_used;
     uint16_t stop_code;
-    bool out_full, stopped;
+    bool out_full, stopped, event_ready;
     SpuMfc mfc;
 } Spu;
 

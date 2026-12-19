@@ -823,3 +823,13 @@ constant and stores it at an absolute address before its scatter list.
 See [IBM SPU ISA 1.2, pp. 33–39](https://arcb.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf).
 List-stall handling still needs a resumable command/event queue; the
 current group model does not publish a partial transaction at a stall.
+
+57. **Local: basic SPU event channels for mailbox and DMA tag status.**
+The interpreter latches pending bits even while masked and implements a
+separate single-entry event status count. A read against a clear count
+blocks cooperatively without advancing the PC. Read and acknowledge
+remain distinct; firmware interrupts and DMA list-stall events do not
+run. The original SPU fixture observes mailbox and tag events and the
+compiled PPU DMA test waits on a tag event before reading the tag reply.
+The Cell suite covers masked arrival, re-arming, acknowledgement of
+multiple events and absence of a new edge while the source stays ready.

@@ -8,6 +8,16 @@ Implemented: 128 × 128-bit registers; preferred scalar slot (word 0); 256 KiB b
 
 For IN mailbox channel 29, `spu_send` queues up to four host words. For OUT channel 28, `spu_receive` removes one guest word. Waiting operations leave the PC in place; resume after the host services the queue. Host and guest use a cooperative, single-threaded schedule. Register words are numeric host integers; data and instruction memory are big-endian bytes.
 
+Event channels 0/1/2/11 implement status, write-mask, acknowledge and
+read-mask for the inbound mailbox (0x10) and DMA tag-status update (0x01).
+Pending bits are sticky even while masked. The event count is a separate
+single-entry latch, consumed by a status read; reading the underlying
+mailbox or tag status does not acknowledge a pending event. An empty
+event read returns `SPU_WAIT_EVENT` at the same instruction. This is not
+a guest interrupt controller or an asynchronous SPU group scheduler, and
+other masked sources do not signal. See [Cell Broadband Engine
+Architecture 1.02, §§9.11–9.12](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf).
+
 The tests include a fixed instruction-byte stream (inbound number minus one sent twice), FIFO wrap, stalled restart, 128-bit moves, lane-wise integer comparisons and overflow, PC wrap, negative branch offsets, execution budget, malformed input, and unsupported channels/opcodes.
 
 ## Run a readable SPU ELF file

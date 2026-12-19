@@ -22,6 +22,7 @@ static const char *reason(SpuResult r) {
     switch (r) {
         case SPU_WAIT_INPUT: return "guest is waiting for an inbound mailbox word";
         case SPU_WAIT_TAG: return "no MFC tag status is ready";
+        case SPU_WAIT_EVENT: return "guest is waiting for an SPU event";
         case SPU_BAD_OPCODE: return "unsupported SPU instruction";
         case SPU_BAD_CHANNEL: return "unsupported SPU channel";
         case SPU_BAD_PC: return "invalid SPU instruction address";

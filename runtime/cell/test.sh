@@ -61,3 +61,11 @@ run "$tmp/spu-run" "$tmp/quad.elf" 13 > "$tmp/quad-report"
 printf 'mailbox: 0x71234567\nmailbox: 0x71234569\nstopped: 0x0102\n' > "$tmp/quad-expected"
 diff -u "$tmp/quad-expected" "$tmp/quad-report"
 echo 'spu-run: original SPU absolute, relative and indexed quadword loads/stores verified'
+python3 -B ../../examples/make_spu_event_fixture.py "$tmp/event.elf"
+run "$tmp/spu-run" "$tmp/event.elf" 18 42 > "$tmp/event-report"
+printf 'mailbox: 0x%s\n' 00000010 0000002a 00000001 40000004 > "$tmp/event-expected"
+printf 'stopped: 0x0102\n' >> "$tmp/event-expected"
+diff -u "$tmp/event-expected" "$tmp/event-report"
+if run "$tmp/spu-run" "$tmp/event.elf" 18 > "$tmp/event-empty" 2> "$tmp/event-empty-log"; then exit 1; fi
+grep -q 'waiting for an SPU event' "$tmp/event-empty-log"
+echo 'spu-run: original SPU mask, mailbox/tag events, acknowledgement and event wait verified'
