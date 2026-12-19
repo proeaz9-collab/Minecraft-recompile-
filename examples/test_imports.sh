@@ -22,3 +22,14 @@ for variant in nid module; do
   if python3 -B tools/ppu_aot.py "$d/$variant.elf" --entry-format opd32 --bind-sysfs -o "$d/fail.c" 2>"$d/log"; then exit 1; fi
   grep -Eq 'unsupported (sys_fs import|import module)' "$d/log"
 done
+
+# Independently assembled two-module guest: reverse records and permute slots.
+"${PPC_AS:-powerpc64-linux-gnu-as}" -a64 examples/pad_import_guest.s -o "$d/p.o"
+"${PPC_LD:-powerpc64-linux-gnu-ld}" -e pad_entry -static "$d/p.o" -o "$d/p.elf"
+if python3 -B tools/ppu_aot.py "$d/p.elf" --entry-format opd32 --bind-sysfs -o "$d/fail.c" 2>"$d/log"; then exit 1; fi
+grep -q 'unsupported import module' "$d/log"
+python3 -B tools/ppu_aot.py "$d/p.elf" --entry-format opd32 --bind-homebrew -o "$d/p.c"
+"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \
+    "$d/p.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    ios/{GuestBridge,RSXClear,RSXScene}.c examples/pad_import_probe.c -lm -o "$d/pad"
+"$d/pad"

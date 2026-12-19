@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "ppu.h"
 #include "rofs.h"
+#include "ppu_pad.h"
 #include "RSXScene.h"
 
 /* Project-local homebrew ABI; never PlayStation LV2 or a Cell library ABI. */
@@ -25,7 +26,7 @@ uint32_t hb_guest_input(float x, float y, bool activated);
  * publishes a finished frame and suspends at the next instruction. A normal
  * subroutine return restarts legacy one-shot guests on their next input.
  * Faults / exhausted frame budgets publish nothing and latch until reset. */
-typedef struct { PpuSession guest; CellFs files; int failure; } HBGuestMachine;
+typedef struct { PpuSession guest; CellFs files; HbPadService pad; int failure; } HBGuestMachine;
 int hb_machine_frame(HBGuestMachine *machine,uint64_t budget,uint32_t input,uint64_t *result,HBGuestEffects *effects);
 void hb_machine_reset(HBGuestMachine *machine);
 /* Calls the AOT guest with fresh memory. Effects and result update only on success. */

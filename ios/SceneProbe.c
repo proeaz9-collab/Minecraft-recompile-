@@ -27,6 +27,14 @@ int main(void) {
     m=(HBGuestMachine){0};
     assert(cell_fs_mount(&m.files,"/app_home/cell-valley.mesh",bytes,n));
     assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_OK && result==1 && first.has_scene);
+    HBGuestEffects right={0}, held={0};
+    assert(hb_machine_frame(&m,10000,hb_guest_input(1,0,true),&result,&right)==PPU_OK && result==2);
+    assert(hb_machine_frame(&m,10000,hb_guest_input(1,0,true),&result,&held)==PPU_OK && result==3);
+    assert(right.has_scene && held.has_scene && first.scene.count==right.scene.count && right.scene.count==held.scene.count);
+    for(unsigned i=0;i<first.scene.count;i++){
+        assert(right.scene.v[i].x==first.scene.v[i].x+15);
+        assert(held.scene.v[i].x==right.scene.v[i].x);
+    }
     uint32_t original=first.scene.v[0].argb;
     assert(original==0xfff9cd83);
     hb_machine_reset(&m); m=(HBGuestMachine){0};

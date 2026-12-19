@@ -7,6 +7,7 @@ enum { HB_FIFO_MAX = 32 };
 typedef struct {
     uint32_t input;
     CellFs *files;
+    HbPadService *pad;
     HBGuestEffects pending;
 } HBTick;
 
@@ -22,6 +23,13 @@ uint32_t hb_guest_input(float x, float y, bool activated) {
 static int bridge_dispatch(PpuState *s, void *context) {
     HBTick *tick=context;
     switch (s->r[11]) {
+        case HB_IO_PAD_INIT: case HB_IO_PAD_READ: case HB_IO_PAD_END: {
+            /* One always-present virtual pad: left stick from normalized host
+             * position, Cross from the host activation sample, right stick idle. */
+            HbPadSample input={.digital2=(tick->input>>24) ? 0x40 : 0,.right_x=128,.right_y=128,
+                               .left_x=(uint8_t)tick->input,.left_y=(uint8_t)(tick->input>>8)};
+            return hb_ppu_pad_call(s,tick->pad,&input);
+        }
         case HB_SC_PRESENT: return PPU_YIELD;
         case HB_SC_INPUT:
             s->r[3]=tick->input;
@@ -81,17 +89,17 @@ int hb_machine_frame(HBGuestMachine *m,uint64_t budget,uint32_t input,uint64_t *
         int opened=ppu_session_open(&m->guest);
         if(opened) { m->failure=opened; return opened; }
     }
-    HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files};
+    HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files,.pad=&m->pad};
     uint64_t value;
     int rc=ppu_session_step(&m->guest,budget,&value,bridge_dispatch,&tick);
-    if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); }
+    if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; }
     if(rc!=PPU_OK && rc!=PPU_YIELD) { m->failure=rc; return rc; }
     if(result) *result=value;
     if(effects) *effects=tick.pending;
     return PPU_OK;
 }
 void hb_machine_reset(HBGuestMachine *m) {
-    if(m) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->failure=0; }
+    if(m) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->failure=0; }
 }
 int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects) {
     HBGuestMachine machine={0};

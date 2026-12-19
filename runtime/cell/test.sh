@@ -7,6 +7,8 @@ trap 'rm -rf "$tmp"' EXIT
 "$tmp/test-cell"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 lv2.c ppu_lv2.c rofs.c ../ppu.c test_rofs.c -o "$tmp/test-fs"
 "$tmp/test-fs"
+"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 ../ppu.c pad.c ppu_pad.c test_ppu_pad.c -o "$tmp/test-pad"
+"$tmp/test-pad"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c test_spu_elf.c -o "$tmp/test-elf"
 "$tmp/test-elf" "$tmp/sample.elf"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c spu_run.c -o "$tmp/spu-run"

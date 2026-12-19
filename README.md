@@ -158,3 +158,25 @@ offline rather than silently succeeding. Format references:
 [PSL1GHT's stub record](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/common/libexport.c),
 [public sys_fs identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysfs/exports.h),
 and [library signatures](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h).
+
+### Two-module profile: read-only files and normal pad input
+
+Use `--bind-homebrew` (or `HB_BIND_HOMEBREW=1` with the iOS build) to
+allow six known function imports across **sys_fs** and **sys_io**. The older
+`--bind-sysfs` switch remains filesystem-only. The pad functions are
+ioPadInit, ioPadGetData and ioPadEnd; the offline PPC thunks call private
+host adapters, **not** purported stock LV2 pad syscall numbers. The iOS scene
+uses a guest-owned normal `padData` buffer, and reads the left-stick horizontal
+halfword to pan. The existing touch/controller activation maps to Cross, the
+normalized host X/Y to the left stick, and the right stick stays centered.
+There is one always-present virtual controller; pressure/sensor modes,
+enumeration, USB/Bluetooth device fidelity and haptics are not implemented.
+
+`bash examples/test_imports.sh` additionally links and runs an independently
+assembled ELF with the *opposite module order* to the packaged scene. The final
+word combines one real mounted byte and three guest-visible input fields.
+`sh runtime/cell/test.sh` checks error returns, changed/unchanged reports,
+failed output writes, isolation and disconnect. Public ABI references:
+[PSL1GHT sys_io module](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/config.h),
+[function IDs](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/exports.h),
+[pad data layout](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h).

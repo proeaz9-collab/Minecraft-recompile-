@@ -9,16 +9,16 @@ State is based on observed tests, not planned support. The target title is **not
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
-| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; standalone big-endian digital/analog CellPad report encoder | General module/PRX imports (three sys_fs functions supported offline), threads, synchronization, general filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
+| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only six functions across two modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
 | RSX to Metal | Validated guest clear packets, private diagnostic triangles and a bounded stock-method immediate triangle subset; guest transforms camera positions before real Metal rendering via precompiled shaders | Stock RSX FIFO/MMIO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
-| Audio / touch / gamepad | Private synthetic guest ABI can read a touch or controller sample and request an AVAudioEngine PCM beep | Guest-driven CellAudio, controller imports and end-to-end device verification |
+| Audio / touch / gamepad | Original scene reads normal pad input via imported sys_io functions; legacy diagnostic guests can also read a snapshot or request an AVAudioEngine PCM beep | Guest-driven CellAudio, additional pad modes/functions and physical device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
 | Retail Minecraft compatibility | Not verified; no retail files used | No game compatibility claim. All bring-up uses original homebrew and synthetic tests. |
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 30 PPU regression cases plus 3 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 30 PPU regression cases plus 4 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -101,3 +101,23 @@ Malformed metadata and unknown NIDs/modules reject at translation time. This
 does not load full PRX modules, perform general relocations or establish title
 compatibility. A practical next step is expanding tested single-module HLE
 or replacing the private GPU submission with a bounded mapped command queue.
+
+20. Static resolution is keyed by **module and NID**. One original GNU-as
+ELF orders sys_io before sys_fs and permutes all six slots; its return word
+contains an actual mounted file byte, Cross bit, and X/Y read from a normal
+guest-memory pad report. Another original guest, the streaming scene, puts
+sys_fs first and pans using imported PadInit/GetData instead of a private
+input call. The virtual pad's state belongs to its guest session; short or
+read-only buffers cannot consume a changed report, and unchanged input
+returns zero length without clobbering button words. Scope: one virtual pad,
+normal report only, using the existing host touch/controller snapshot. No
+multi-controller enumeration, rumble, pressure/sensors or hardware verification.
+
+[OPD32 Actions run](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50482058203)
+passed all five jobs. Its downloaded simulator frames matched all 12,274 sampled
+geometry pixels each, at guest frames 2 and 208 in one process. These were
+original Cell Valley captures, not a game/title run. Next specific generic
+dependency observed while writing the two-module guest: compiler-generated
+32-bit word rotate-and-mask (e.g. the common slwi alias) isn't yet accepted;
+the independent test uses supported variable shifts. See the distinct
+title-input prerequisite above.

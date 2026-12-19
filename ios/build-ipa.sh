@@ -16,13 +16,15 @@ fi
 elf="${HB_ELF:-$tmp/demo.elf}"
 entry_format="${HB_ENTRY_FORMAT:-auto}"
 bind_sysfs="${HB_BIND_SYSFS:-0}"
+bind_homebrew="${HB_BIND_HOMEBREW:-0}"
 if [[ -z "${HB_ELF:-}" ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
-    python3 -B ios/make_scene_demo.py "$elf" --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
-    entry_format=opd32; bind_sysfs=1
+    python3 -B ios/make_scene_demo.py "$elf" --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
+    entry_format=opd32; bind_homebrew=1
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
 translate_options=(--entry-format "$entry_format")
+if [[ "$bind_homebrew" == 1 ]]; then translate_options+=(--bind-homebrew); fi
 if [[ "$bind_sysfs" == 1 ]]; then translate_options+=(--bind-sysfs); fi
 # Space-separated known numeric descriptor addresses; no command evaluation.
 if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
@@ -45,11 +47,13 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/lv2.c -o "$tmp/lv2.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/rofs.c -o "$tmp/fs.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_lv2.c -o "$tmp/dispatch.o"
+"$cc" "${args[@]}" -std=c11 -c runtime/cell/pad.c -o "$tmp/pad.o"
+"$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_pad.c -o "$tmp/ppu-pad.o"
 "$cc" "${args[@]}" -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
+"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then

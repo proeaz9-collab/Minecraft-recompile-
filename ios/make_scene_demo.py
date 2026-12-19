@@ -76,12 +76,13 @@ def scene_asset(corrupt=False):
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False):
     vertices=mesh()
     packet=scene_asset(corrupt)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
     sc=0x44000002
     if imports and not external:raise ValueError('import demo needs its separate asset')
+    if pad and not imports:raise ValueError('pad demo needs module imports')
     table=None
     body=[
         # Allocate a 64 KiB guest page using the stock sys_memory_allocate ABI.
@@ -98,10 +99,10 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         # must arrive from the bundle through the guest read-only file ABI.
         data=clear+b"/app_home/cell-valley.mesh\0"
         clear_off=0
-        if imports:data,slots,table=tables(data)
-        def fs(n):
+        if imports:data,slots,table=tables(data,pad)
+        def call(n):
             if not imports:return [li(11,n),sc]
-            off=slots+4*{801:0,802:1,804:2}[n]
+            off=slots[n]
             # Invoke the loader-bound descriptor through its import slot.
             # Save/restore caller LR and TOC; BL via CTR returns to the next word.
             return [x(22,8,0,339),d(14,23,2,0),d(32,12,10,off),d(32,0,12,0),
@@ -110,15 +111,19 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         # Open arguments occupy r3..r8, so recover the heap base after open.
         check=[d(11,0,3,0),0x4c820020]
         body += [d(14,3,10,len(clear)),li(4,0),d(14,5,1,72),li(6,0),li(7,0),li(8,0),
-                 *fs(801),*check,d(32,8,1,64),d(14,14,8,0x6000),
-                 d(32,3,1,72),d(14,4,14,0),li(5,len(packet)),d(14,6,1,80),*fs(802),*check,
+                 *call(801),*check,d(32,8,1,64),d(14,14,8,0x6000),
+                 d(32,3,1,72),d(14,4,14,0),li(5,len(packet)),d(14,6,1,80),*call(802),*check,
                  d(58,3,1,80),d(11,0,3,len(packet)),0x4c820020,
-                 d(32,3,1,72),*fs(804),*check]
+                 d(32,3,1,72),*call(804),*check]
         source=14
+    if pad:body += [li(3,1),*call('init'),*check]
     frame_pc=len(body)
-    body += [
-        li(11,0x4840),sc, d(28,3,9,255),li(7,4),x(9,9,7,539),  # shift = input.x >> 4
-    ]
+    if pad:
+        # The report stays in guest memory across frames. len==0 leaves the
+        # previous button fields intact; left-stick X is button[6], a BE u16.
+        body += [li(3,0),d(14,4,8,0x4800),*call('poll'),*check,d(40,9,8,0x4810)]
+    else:body += [li(11,0x4840),sc,d(28,3,9,255)]
+    body += [li(7,4),x(9,9,7,539)] # shift = unsigned X >> 4
     if fifo:
         def method(reg,offset):return [d(15,reg,0,4),d(24,reg,reg,offset)] # (count=1)<<18 | offset
         # Build actual method headers and packed arguments in writable guest
@@ -152,6 +157,7 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         body += [d(32,3,8,0x4000),d(14,3,3,1),d(36,3,8,0x4000),li(11,0x4845),sc]
         body.append(0x48000000 | (4*(frame_pc-len(body)) & 0x03fffffc))
     else:
+        if pad:body += [*call('end'),*check]
         body += [d(14,3,8,0),li(11,349),sc,d(11,0,3,0),0x4c820020,
                  li(3,len(vertices)//3),0x4e800020]
     assert len(vertices)<=240
@@ -163,7 +169,7 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         raw=bytearray(fixture(body,data+struct.pack(">II",0x10000,0x20000)))
         struct.pack_into(">Q",raw,24,descriptor)
     else:raw=fixture(body,data)
-    return sectioned(raw,table) if imports else bytes(raw)
+    return sectioned(raw,table,2 if pad else 1) if imports else bytes(raw)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
@@ -174,5 +180,6 @@ if __name__=="__main__":
     p.add_argument("--fifo",action="store_true",help="emit standard RSX immediate triangle method words")
     p.add_argument("--opd32",action="store_true",help="use a compact PPU-style entry descriptor")
     p.add_argument("--imports",action="store_true",help="use ordinary sys_fs import slots instead of direct fs syscalls")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports))
+    p.add_argument("--pad-imports",action="store_true",help="read camera input via the sys_io pad report")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports))
     if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))

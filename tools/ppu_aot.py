@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import struct
 import sys
-from homebrew_imports import bind_sysfs
+from homebrew_imports import bind_imports
 
 MAX_INPUT = 8 * 1024 * 1024
 MAX_MAPPED = 64 * 1024 * 1024
@@ -355,10 +355,10 @@ ADD_FLAGS = """static inline uint64_t add_flags(PpuState *s,uint64_t a,uint64_t 
  return result;
 }"""
 
-def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(), import_sysfs=False):
+def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(), import_sysfs=False, import_homebrew=False):
     seg,entry,toc,env,fetch,abi,resolve=read_elf(raw,entry_format)
     if len(opd_roots)>256:raise InputError('too many explicit OPD32 roots')
-    imported=bind_sysfs(raw,seg,fetch,Segment,InputError) if import_sysfs else []
+    imported=bind_imports(raw,seg,fetch,Segment,InputError,import_homebrew) if import_sysfs or import_homebrew else []
     decoded=[compact_opd(fetch,addr)[0] for addr in opd_roots]
     if any(pc%4 for pc in extra_entries):raise InputError('misaligned extra code entry')
     pending=deque([entry,*extra_entries,*imported,*decoded,*symbol_roots(raw,symbols,resolve)]); compiled={}
@@ -421,10 +421,12 @@ def main():
                     help='compile the code target of an additional known compact descriptor (repeatable)')
     ap.add_argument('--bind-sysfs',action='store_true',
                     help='bind supported sys_fs imports from a sectioned homebrew .lib.stub table offline')
+    ap.add_argument('--bind-homebrew',action='store_true',
+                    help='bind the supported sys_fs + sys_io functions in sectioned ordinary ELFs')
     args=ap.parse_args()
     try:
         with args.elf.open('rb') as f:raw=f.read(MAX_INPUT+1)
-        code=generate(raw,args.code_entry,args.code_symbol,args.entry_format,args.opd32_root,args.bind_sysfs)
+        code=generate(raw,args.code_entry,args.code_symbol,args.entry_format,args.opd32_root,args.bind_sysfs,args.bind_homebrew)
         args.output.write_text(code,encoding='utf-8')
     except (OSError,InputError) as exc:ap.exit(2,f'ppu-aot: {exc}\n')
 if __name__=='__main__':main()

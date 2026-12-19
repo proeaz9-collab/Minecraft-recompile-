@@ -42,3 +42,20 @@ class ImportTables(unittest.TestCase):
         sh=struct.unpack_from('>Q',self.raw,40)[0]
         self.reject(sh+2*64+32,'>Q',45,'unsupported .lib.stub')
         self.reject(sh+2*64+24,'>Q',self.rec+4,'inconsistent .lib.stub')
+
+    def test_modules_do_not_share_nid_or_slot_namespaces(self):
+        raw=program(streaming=True,external=True,fifo=True,opd32=True,imports=True,pad=True)
+        with self.assertRaisesRegex(InputError,'unsupported import module'):
+            generate(raw,entry_format='opd32',import_sysfs=True)
+        def make():return generate(data,entry_format='opd32',import_homebrew=True)
+        data=bytearray(raw)
+        self.assertIn('0xdf',make())
+        sh=struct.unpack_from('>Q',raw,40)[0]
+        first=struct.unpack_from('>Q',raw,sh+2*64+24)[0]; second=first+44
+        # Give the IO module a known FS NID. Accepting NIDs globally would pass.
+        off=struct.unpack_from('>Q',raw,64+56+8)[0]+struct.unpack_from('>I',raw,second+20)[0]-0x20000
+        struct.pack_into('>I',data,off,0x718bf5f8)
+        with self.assertRaisesRegex(InputError,'unsupported sys_io import'):make()
+        data=bytearray(raw)
+        data[second+24:second+28]=raw[first+24:first+28]
+        with self.assertRaisesRegex(InputError,'overlapping import slots'):make()

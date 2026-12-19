@@ -151,3 +151,10 @@ and [immediate attribute writers](https://github.com/ps3dev/PSL1GHT/blob/master/
 The current iOS scene binds three public sys_fs library imports from its
 ordinary ELF table using `--bind-sysfs`; guest calls then reach the same
 read-only asset backend. Earlier explicit-syscall fixtures are still tested.
+
+The packaged Cell Valley scene uses the two-module binder: stock sys_fs import
+slots for its mesh, sys_io pad import slots for its camera. The normal
+big-endian report is in guest memory; the Metal bridge does not apply a camera
+shift of its own. The host still supplies one virtual controller and private
+FIFO submission/present. Set `HB_BIND_HOMEBREW=1` for custom authored ELFs
+that require this narrow combined profile.
