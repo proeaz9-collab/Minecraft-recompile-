@@ -12,7 +12,7 @@ def build(words):
     text=struct.pack('>'+'I'*len(words),*words)
     ident=b'\x7fELF'+bytes((1,2,1))+bytes(9)
     header=ident+struct.pack('>HHIIIIIHHHHHH',2,23,1,0x200,52,0,0,52,32,1,0,0,0)
-    seg=struct.pack('>8I',1,0x100,0x200,0x200,len(text),64,5,16)
+    seg=struct.pack('>8I',1,0x100,0x200,0x200,len(text),max(64,(len(text)+15)&~15),5,16)
     return (header+seg).ljust(0x100,b'\0')+text
 
 if __name__=='__main__':

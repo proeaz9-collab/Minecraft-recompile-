@@ -650,3 +650,27 @@ emulated ARM64 Linux. The earlier group/image diagnostics, private DMA
 fixture, host/graphics and 45 module tests passed. Source is wired into
 the iOS build graph, but no Apple build, Simulator/device launch or
 Minecraft run was attempted.
+
+45. **Local: standard SPU group launch now exchanges real guest bytes.**
+The cooperative public group runner attaches MFC GET/PUT to a bounded
+per-group staging window over ordinary guest RAM. Reads see earlier
+staged writes in order, including overlapping replacements; executable
+pages, missing ranges and read-only destinations are refused. A valid
+group publishes prepared stores in order only when every member returns
+an ordinary exit word. Failed groups publish no bytes, exit words or
+reservation invalidations. This is an intentionally synchronous,
+serial profile (16 KiB per transfer, 64 KiB staged PUTs, 128 KiB total,
+32 staged writes), not asynchronous hardware DMA or SPURS.
+
+Run HB_GROUP_CASE=dma bash examples/test_spu_groups.sh with the pinned
+SDK cache. Two original SPU programs use only the public open/prepare/
+start/join/status path. A 16-byte update followed by a 4-byte overlapping
+update proves the second thread reads the first's staged result. The PPU
+checks every output word, surrounding guards, both exit words and the
+effect on its existing load reservation. A second success case GETs
+from read-only data. Late error after PUT, bad destination, unmapped
+source, misalignment, and excess staged writes all roll back the first
+member's work and preserve the PPU reservation. The same original
+PPC64 ELF passes on x86-64 Linux and AArch64 Linux under QEMU. Previous
+start/image/diagnostic jobs, the host/SPU checks and 45 unit tests passed.
+No Apple execution or Minecraft frame is claimed.

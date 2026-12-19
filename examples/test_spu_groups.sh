@@ -18,7 +18,12 @@ case "${HB_GROUP_CASE:-groups}" in
         python3 -B examples/make_spu_run_fixture.py "$d"
         run_args=("$d")
         ;;
-    *) echo 'HB_GROUP_CASE must be groups, image or run' >&2;exit 2 ;;
+    dma)
+        source=examples/spu_dma_homebrew.c;probe=examples/spu_dma_probe.c
+        python3 -B examples/make_spu_dma_fixture.py "$d"
+        run_args=("$d")
+        ;;
+    *) echo 'HB_GROUP_CASE must be groups, image, run or dma' >&2;exit 2 ;;
 esac
 "${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
     -fno-stack-protector -fno-pic -Dguest_entry=_initialize -S "$source" -o "$d/group.s"

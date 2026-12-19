@@ -2,6 +2,7 @@
 #include "lv2.h"
 #include "rofs.h"
 #include "spu_elf_layout.h"
+#include "spu_group_dma.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -205,15 +206,18 @@ static uint32_t spu_thread_prepare(PpuState *s){
     return 0;
 }
 
-/* One bounded cooperative run, with per-thread local store and no DMA map.
- * Nothing updates a PPU mapping; completion statuses are staged as a group. */
+/* One bounded cooperative run, with fresh local stores and staged guest
+ * DMA plus completion statuses. No guest writes publish on a failed group. */
 enum { SPU_GROUP_BUDGET=1024, SPU_THREAD_EXIT=0x102, SPU_GROUP_ALL_EXIT=2 };
 
-static uint32_t start_prepared(PpuSpuGroups *book,PpuSpuGroup *g){
+static uint32_t start_prepared(PpuState *ppu,PpuSpuGroup *g){
+    PpuSpuGroups *book=&ppu->spu_groups;
     if(g->awaiting_join)return E_BUSY;
     for(unsigned i=0;i<g->threads;i++)if(!g->ready[i].id || !g->ready[i].image)return E_STATE;
     Spu *worker=calloc(1,sizeof *worker);
-    if(!worker)return E_NO_MEM;
+    GroupDma *tx=calloc(1,sizeof *tx);
+    if(!worker || !tx){free(worker);free(tx);return E_NO_MEM;}
+    tx->ppu=ppu;
     uint32_t status[PPU_SPU_THREADS_MAX],err=0;
     for(unsigned i=0;i<g->threads;i++){
         const PpuSpuThread *thread=&g->ready[i];
@@ -225,6 +229,7 @@ static uint32_t start_prepared(PpuSpuGroups *book,PpuSpuGroup *g){
             worker->reg[3+n][0]=(uint32_t)(thread->args[n]>>32);
             worker->reg[3+n][1]=(uint32_t)thread->args[n];
         }
+        spu_attach_dma(worker,group_dma_resolve,tx);
         const SpuResult run=spu_run(worker,SPU_GROUP_BUDGET);
         if(run==SPU_BUDGET){err=E_TIMEOUT;break;}
         if(run!=SPU_STOPPED || worker->stop_code!=SPU_THREAD_EXIT || !spu_receive(worker,&status[i])){
@@ -232,6 +237,8 @@ static uint32_t start_prepared(PpuSpuGroups *book,PpuSpuGroup *g){
         }
     }
     free(worker);
+    if(!err && !group_dma_commit(tx))err=E_FAULT;
+    free(tx);
     if(err)return err;
     for(unsigned i=0;i<g->threads;i++){
         g->ready[i].exit_status=status[i];
@@ -292,7 +299,7 @@ static uint32_t spu_groups_call(PpuState *s){
     }
     PpuSpuGroup *g=spu_group(book,first);
     if(!g)return E_NO_SUCH;
-    if(op==173)return start_prepared(book,g);
+    if(op==173)return start_prepared(s,g);
     if(op==178)return join_prepared(s,g,second,s->r[5]);
     if(op==171){
         if(g->awaiting_join)return E_BUSY;
