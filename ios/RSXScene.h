@@ -6,12 +6,13 @@
 
 /* Project-local RSX-like flat triangle stream; not a general PS3 GPU command set. */
 enum { HB_SCENE_MAX_VERTICES=240, HB_SCENE_WIRE_MAX=12+HB_SCENE_MAX_VERTICES*12 };
-typedef struct { float x,y; uint32_t argb; } HBSceneVertex;
+typedef struct { float x,y,z; uint32_t argb; } HBSceneVertex;
 typedef struct {
     unsigned count;
+    bool depth_test,depth_write;
     HBSceneVertex v[HB_SCENE_MAX_VERTICES];
 } HBScene;
-typedef struct { float x,y; uint32_t argb; } HBMetalVertex;
+typedef struct { float x,y,z; uint32_t argb; } HBMetalVertex;
 /* Supported NV4097 immediate draw subset. Caller supplies the FIFO words,
  * not a DMA/MMIO device. Fixed host shader binds attr0=xy, attr3=rgba. */
 enum { HB_RSX_DRAW_MAX=16+16*HB_SCENE_MAX_VERTICES };

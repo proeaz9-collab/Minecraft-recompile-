@@ -3,7 +3,7 @@
 #include <string.h>
 _Static_assert(sizeof(float)==4,"32-bit float required");
 
-typedef struct {uint32_t offset;unsigned stride;bool have_offset,have_format;} Array;
+typedef struct {uint32_t offset;unsigned stride,bytes;bool have_offset,have_format;} Array;
 static uint32_t load32(const uint8_t *p){return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];}
 static bool address(const Array *a,uint32_t index,uint32_t base,uint32_t io,uint32_t size,unsigned n,uint64_t *out){
     if(!a->have_offset || !a->have_format || a->offset<io)return false;
@@ -28,9 +28,16 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
                 if(a==&pos && (a->offset&3))return false;
             }else if(!phase && (method==0x1740 || method==0x174c)){
                 Array *a=method==0x1740 ? &pos : &col;
-                if(v>>16 || (v&255)!=(a==&pos ? 0x22u : 0x44u))return false;
+                unsigned format=v&255;
+                if(v>>16 || (a==&pos ? (format!=0x22 && format!=0x32) : format!=0x44))return false;
+                a->bytes=a==&col ? 4 : (format==0x32 ? 12 : 8);
                 a->stride=(v>>8)&255;a->have_format=true;
-                if(a==&pos ? (a->stride<8 || a->stride%4) : a->stride<4)return false;
+                if(a->stride<a->bytes || (a==&pos && a->stride%4))return false;
+            }else if(!phase && method==0x0a6c){
+                if(v!=0x0201)return false; /* only LESS */
+            }else if(!phase && (method==0x0a70 || method==0x0a74)){
+                if(v>1)return false;
+                if(method==0x0a74) next.depth_test=v!=0; else next.depth_write=v!=0;
             }else if(!phase && method==0x181c){
                 if(v>0x0fffffffu)return false;
                 idx.offset=v;idx.have_offset=true;
@@ -48,7 +55,7 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
                 uint32_t first=v&0xffffff;unsigned n=(v>>24)+1;
                 if(n>HB_SCENE_MAX_VERTICES-next.count)return false;
                 for(unsigned k=0;k<n;k++){
-                    uint64_t xy,rgba,bx,by,bc;
+                    uint64_t xy,rgba,bx,by,bz=0,bc;
                     uint32_t vertex=first+k;
                     if(method==0x1824){
                         uint64_t ea,index;
@@ -57,12 +64,13 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
                            ppu_read(s,ea,idx.stride,&index)!=PPU_OK || index>=HB_SCENE_MAX_VERTICES)return false;
                         vertex=(uint32_t)index;reads++;
                     }
-                    if(!address(&pos,vertex,base,io,size,8,&xy) || !address(&col,vertex,base,io,size,4,&rgba) ||
+                    if(!address(&pos,vertex,base,io,size,pos.bytes,&xy) || !address(&col,vertex,base,io,size,4,&rgba) ||
                        ppu_read(s,xy,4,&bx)!=PPU_OK || ppu_read(s,xy+4,4,&by)!=PPU_OK ||
+                       (pos.bytes==12 && ppu_read(s,xy+8,4,&bz)!=PPU_OK) ||
                        ppu_read(s,rgba,4,&bc)!=PPU_OK)return false;
-                    float x=f32(bx),y=f32(by);
-                    if(!(x>=0 && x<=HB_WIDTH && y>=0 && y<=HB_HEIGHT) || (bc&255)!=255)return false;
-                    next.v[next.count++]=(HBSceneVertex){x,y,(uint32_t)(bc>>8)|((uint32_t)bc<<24)};
+                    float x=f32(bx),y=f32(by),z=f32(bz);
+                    if(!(x>=0 && x<=HB_WIDTH && y>=0 && y<=HB_HEIGHT && z>=0 && z<=1) || (bc&255)!=255)return false;
+                    next.v[next.count++]=(HBSceneVertex){x,y,z,(uint32_t)(bc>>8)|((uint32_t)bc<<24)};
                 }
             }else return false;
             if(!(h&UINT32_C(0x40000000)))method+=4;

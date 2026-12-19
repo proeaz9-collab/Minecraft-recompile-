@@ -1,5 +1,7 @@
 #include "RSXScene.h"
 #include "HostSurface.h"
+#include <stddef.h>
+_Static_assert(sizeof(HBMetalVertex)==16 && offsetof(HBMetalVertex,argb)==12,"Metal packed XYZ/color layout");
 
 static uint32_t be32(const uint8_t *p) {
     return (uint32_t)p[0]<<24 | (uint32_t)p[1]<<16 | (uint32_t)p[2]<<8 | p[3];
@@ -14,7 +16,7 @@ bool hb_scene_decode(const uint8_t *bytes,size_t length,HBScene *output) {
         const uint8_t *p=bytes+8+i*12;
         uint32_t x=be32(p),y=be32(p+4),argb=be32(p+8);
         if(x>HB_WIDTH || y>HB_HEIGHT || (argb>>24)!=255)return false;
-        pending.v[i]=(HBSceneVertex){(uint16_t)x,(uint16_t)y,argb};
+        pending.v[i]=(HBSceneVertex){(uint16_t)x,(uint16_t)y,0,argb};
     }
     *output=pending;
     return true;
@@ -23,7 +25,7 @@ bool hb_scene_metal_vertices(const HBScene *s,HBMetalVertex *out,size_t capacity
     if(!s||!out||s->count<3||s->count%3||s->count>HB_SCENE_MAX_VERTICES||capacity<s->count)return false;
     for(unsigned i=0;i<s->count;i++) {
         HBSceneVertex v=s->v[i];
-        out[i]=(HBMetalVertex){2.f*v.x/HB_WIDTH-1.f,1.f-2.f*v.y/HB_HEIGHT,v.argb};
+        out[i]=(HBMetalVertex){2.f*v.x/HB_WIDTH-1.f,1.f-2.f*v.y/HB_HEIGHT,v.z,v.argb};
     }
     return true;
 }
@@ -51,7 +53,7 @@ bool hb_rsx_immediate(const uint8_t *bytes,size_t length,HBScene *out) {
             } else if(phase==1 && method==0x1900 && has_color) { /* 2I, attribute 0 */
                 unsigned x=word&65535,y=word>>16;
                 if(x>HB_WIDTH || y>HB_HEIGHT || pending.count==HB_SCENE_MAX_VERTICES)return false;
-                pending.v[pending.count++]=(HBSceneVertex){(uint16_t)x,(uint16_t)y,color};
+                pending.v[pending.count++]=(HBSceneVertex){(uint16_t)x,(uint16_t)y,0,color};
             } else return false;
             if(!repeated) method+=4;
         }

@@ -37,3 +37,14 @@ for mode in normal corrupt streaming assets array-assets fifo fifo-corrupt queue
     if [[ "$mode" == assets || "$mode" == queue-corrupt || "$mode" == array-* || "$mode" == indexed-* ]]; then "$d/scene" "$d/scene.mesh"; else "$d/scene"; fi
 done
 echo "Validated direct RSX method packets and translated guest FIFO: geometry, camera, asset response, rejected tails."
+for mode in normal corrupt func write enable; do
+    flags=();ccflags=()
+    if [[ "$mode" == corrupt ]]; then flags+=(--corrupt);ccflags+=(-DEXPECT_DEPTH_FAULT);fi
+    if [[ "$mode" == func || "$mode" == write || "$mode" == enable ]]; then flags+=(--bad-state "$mode");ccflags+=(-DEXPECT_DEPTH_FAULT);fi
+    python3 -B ios/make_depth_demo.py "$d/depth.elf" ${flags[@]+"${flags[@]}"}
+    python3 -B tools/ppu_aot.py "$d/depth.elf" -o "$d/depth.c"
+    "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \
+      ${ccflags[@]+"${ccflags[@]}"} runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+      ios/{RSXArrays,RSXQueue,GuestBridge,RSXClear,RSXScene,DepthProbe}.c "$d/depth.c" -lm -o "$d/depth"
+    "$d/depth"
+done

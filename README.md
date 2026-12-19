@@ -242,3 +242,15 @@ types, arbitrary vertex formats and broadly compatible GCM setup are not
 supported. `bash ios/test-scene.sh` exercises both widths, data-only changes,
 out-of-range detection and frame rollback, plus positive/negative translated
 guest runs. [Public indexed-draw encoding](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+
+### Depth visibility, separately verified from the indexed scene
+
+The guest can supply normalized F32 Z and set NV4097 depth comparison (LESS),
+write enable and test enable before a draw. Metal uses a Depth32Float attachment
+cleared to 1 and interpolates that Z at each pixel. The separate crossing-plane
+fixture never changes its six vertices, colors, or draw order. Turning on the
+test makes only the left half of the overlapping red triangle visible. CI
+checks 160 interior pixels on each side in each mode and saves both screenshots
+beside the indexed scene pair. The Linux entry-point tests verify guest state,
+vertex bytes, and rollback, not physical GPU output. This is not projection,
+general surface state or full RSX. [Public depth registers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).

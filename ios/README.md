@@ -173,3 +173,9 @@ indices from guest memory. The simulator proof separately checks actual index
 reads, vertex fetches, queue drains and wraps. The native backend submits
 expanded triangles to Metal. This only verifies the original guest and the
 tested fixed shader.
+
+The scene simulator also temporarily installs a separate original depth-probe
+ELF on the same booted simulator. Color triangles overlap exactly in XY;
+their depth planes cross. It records `depth-0.png`, `depth-1.png` and
+`depth-frame-sequence.json` for this second app process. It does not label
+those pictures as Cell Valley or as a commercial game.

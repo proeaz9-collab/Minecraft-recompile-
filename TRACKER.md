@@ -213,3 +213,24 @@ passed all five jobs on 4b7ea829. Downloaded iPhone Simulator artifact
 17308715270 matched all 12,274 geometry samples per frame; it reported 529
 queue drains, 264 explicit wraps, GET 68,876 and guest frame 2→529, PID 4812.
 These results are for that exact original immediate-mode queue build.
+
+25. Bounded 3D visibility: guest array position can be F32x3 with normalized,
+finite Z; pre-draw depth-test, depth-write and LESS state are consumed.
+The iOS host forwards interpolated Z to Metal and uses a Depth32Float render
+attachment cleared to 1. A *separate original guest* submits two overlapping
+triangles with identical XY, fixed colors and the same draw order every frame.
+The red triangle slopes from Z=.125 to .875; the second cyan triangle stays
+at .5. Only the guest depth-enable method changes with host input. The CPU
+probe confirms all geometry and colors stay identical. Unsupported depth
+function/flags and nonfinite Z reject the entire queued frame. The simulator
+test must see cyan across both halves when disabled, and red only on the left
+when enabled: whole-triangle sorting cannot satisfy this. Check the exact
+revision's Actions result before claiming those pixels have been observed.
+
+This is a fixed guest depth profile, not general surface allocation/clears,
+arbitrary comparisons, stencil, projection, shader translation or a title
+frame. The existing indexed Cell Valley pair is captured first and labeled
+separately. `bash ios/test-scene.sh` runs the portable checks.
+[Non-indexed vertex-array simulator job](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50483811333)
+produced a verified artifact with 479 array frames, 99,153 actual vertex
+fetches, 239 wraps, frame 2→479 and complete geometry/camera pixel checks.

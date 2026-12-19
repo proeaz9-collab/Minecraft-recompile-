@@ -34,8 +34,10 @@
 #endif
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _scenePipeline;
+    id<MTLTexture> _sceneDepth;
+    id<MTLDepthStencilState> _depthOff,_lessRead,_lessWrite;
     HBScene _scene;
-    BOOL _showScene;
+    BOOL _showScene,_isDepthProbe;
     AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
     HBPointer _pointer; uint64_t _result;
     uint32_t _clearARGB, _lastInput;
@@ -48,6 +50,7 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    _isDepthProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-depth-test"];
     self.view.backgroundColor=[UIColor colorWithRed:.035 green:.045 blue:.07 alpha:1];
     _status=[UILabel new]; _guide=[UILabel new];
     for (UILabel *l in @[_status,_guide]) {
@@ -92,7 +95,19 @@
             pipeline.vertexFunction=[sceneLib newFunctionWithName:@"hb_scene_vertex"];
             pipeline.fragmentFunction=[sceneLib newFunctionWithName:@"hb_scene_fragment"];
             pipeline.colorAttachments[0].pixelFormat=MTLPixelFormatBGRA8Unorm;
+            pipeline.depthAttachmentPixelFormat=MTLPixelFormatDepth32Float;
             _scenePipeline=[dev newRenderPipelineStateWithDescriptor:pipeline error:&error];
+            MTLTextureDescriptor *depth=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                width:HB_WIDTH height:HB_HEIGHT mipmapped:NO];
+            depth.storageMode=MTLStorageModePrivate;depth.usage=MTLTextureUsageRenderTarget;
+            _sceneDepth=[dev newTextureWithDescriptor:depth];
+            MTLDepthStencilDescriptor *state=[MTLDepthStencilDescriptor new];
+            state.depthCompareFunction=MTLCompareFunctionAlways;
+            _depthOff=[dev newDepthStencilStateWithDescriptor:state];
+            state.depthCompareFunction=MTLCompareFunctionLess;
+            _lessRead=[dev newDepthStencilStateWithDescriptor:state];
+            state.depthWriteEnabled=YES;
+            _lessWrite=[dev newDepthStencilStateWithDescriptor:state];
         }
         _guide.text=_scenePipeline ? @"Guest triangles drawn with Metal. Drag to pan."
             : [@"Scene pipeline unavailable: " stringByAppendingString:error.localizedDescription ?: @"no compiled Metal library"];
@@ -188,7 +203,8 @@
     _showScene=effects.has_scene;
     if (_showScene) {
         _scene=effects.scene;
-        _status.text=[NSString stringWithFormat:@"CELL VALLEY · %u guest triangles",_scene.count/3];
+        _status.text=_isDepthProbe ? (_scene.depth_test ? @"DEPTH TEST · LESS enabled" : @"DEPTH TEST · disabled")
+            : [NSString stringWithFormat:@"CELL VALLEY · %u guest triangles",_scene.count/3];
     }
     if (_showMenu) hb_menu_update(&_menu,effects.menu_row,effects.menu_activated,_result==42);
     if (effects.wants_tone) [self playTone];
@@ -280,7 +296,7 @@
     [blit endEncoding]; [cmd presentDrawable:drawable]; [cmd commit];
 }
 - (void)drawSceneInView:(MTKView *)view drawable:(id<CAMetalDrawable>)drawable {
-    if (!_scenePipeline || !_scene.count) return;
+    if (!_scenePipeline || !_scene.count || !_sceneDepth || !_depthOff || !_lessRead || !_lessWrite) return;
     id<MTLBuffer> buffer=[view.device newBufferWithLength:_scene.count*sizeof(HBMetalVertex)
         options:MTLResourceStorageModeShared];
     if (!buffer || !hb_scene_metal_vertices(&_scene,buffer.contents,_scene.count)) return;
@@ -292,8 +308,11 @@
     pass.colorAttachments[0].storeAction=MTLStoreActionStore;
     pass.colorAttachments[0].clearColor=MTLClearColorMake(((argb>>16)&255)/255.,
         ((argb>>8)&255)/255.,(argb&255)/255.,(argb>>24)/255.);
+    pass.depthAttachment.texture=_sceneDepth;pass.depthAttachment.clearDepth=1.0;
+    pass.depthAttachment.loadAction=MTLLoadActionClear;pass.depthAttachment.storeAction=MTLStoreActionDontCare;
     id<MTLRenderCommandEncoder> render=[cmd renderCommandEncoderWithDescriptor:pass];
     [render setRenderPipelineState:_scenePipeline];
+    [render setDepthStencilState:_scene.depth_test ? (_scene.depth_write ? _lessWrite : _lessRead) : _depthOff];
     [render setCullMode:MTLCullModeNone];
     [render setVertexBuffer:buffer offset:0 atIndex:0];
     [render drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:_scene.count];

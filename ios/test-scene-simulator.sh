@@ -54,3 +54,34 @@ assert p["indexed_frames"]==p["array_frames"] and p["indices_fetched"]==p["verti
 print("Same-process guest counters and indexed fetch evidence:",p)
 CHECK
 printf '%s\n' 'Verified two Metal camera frames and advancing guest heap counter in one iPhone Simulator process.' > "$out/render-result.txt"
+
+# On the same booted simulator, install a *different original guest* to prove
+# actual per-pixel depth occlusion, not a label or pre-sorted host geometry.
+xcrun simctl terminate "$device" "$bundle"
+tmp_depth="$(mktemp -d)"
+python3 -B ios/make_depth_demo.py "$tmp_depth/depth.elf"
+HB_ELF="$tmp_depth/depth.elf" HB_TARGET=simulator HB_SCENE_DEMO=1 bash ios/build-ipa.sh "$tmp_depth/build"
+xcrun simctl uninstall "$device" "$bundle"
+xcrun simctl install "$device" "$tmp_depth/build/HomebrewAOT.app"
+data_dir="$(xcrun simctl get_app_container "$device" "$bundle" data)"
+launch="$(xcrun simctl launch "$device" "$bundle" --hb-scene-sequence --hb-depth-test)"
+depth_pid="${launch##*: }"
+[[ "$depth_pid" =~ ^[0-9]+$ ]]
+for enabled in 0 1; do
+    if [[ "$enabled" == 1 ]]; then touch "$data_dir/tmp/hb-scene-pan-right";fi
+    ok=false
+    for attempt in 1 2 3 4 5; do
+        sleep 2
+        xcrun simctl io "$device" screenshot "$out/depth-$enabled.png"
+        if "${HB_VERIFY_PYTHON:-python3}" ios/verify_depth_screenshot.py "$out/depth-$enabled.png" "$enabled"; then ok=true;break;fi
+    done
+    "$ok"
+done
+cp "$data_dir/tmp/hb-scene-proof.json" "$out/depth-frame-sequence.json"
+python3 - "$out/depth-frame-sequence.json" "$depth_pid" <<'CHECK_DEPTH'
+import json,sys
+p=json.load(open(sys.argv[1]))
+assert p["app_pid"]==int(sys.argv[2]) and 0<p["left_guest_frame"]<p["right_guest_frame"] and p["vertices_fetched"]==6*p["array_frames"],p
+print("Occlusion guest counters",p)
+CHECK_DEPTH
+printf '%s\n' 'Verified crossing Z planes on/off in a separate original guest with identical geometry and draw order.' >> "$out/render-result.txt"
