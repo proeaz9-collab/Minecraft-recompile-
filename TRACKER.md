@@ -26,3 +26,4 @@ State is based on observed tests, not planned support. The target title is **not
 7. Verified 20 PPU cases using Zig 0.15.2 to cross-compile AArch64 Linux executables and QEMU user mode to execute them on an x86-64 host. The synthetic demo produced `status=0 r3=42`. Native Linux ARM64 workflow and unsigned iOS device-package workflow are separate checks.
 8. A separate acceptance script compiles original C to both PowerPC64 ELF ABIs, statically translates a real indirect function call, and checks return value 42 and a fault for undeclared targets.
 9. `bash ios/capture-menu.sh` runs the translated PPC menu guest and records the actual initial, activated-probe and audio-request framebuffers.
+10. Hosted Simulator job boots, installs and launches an iPhone Simulator build and checks startup and probe-result screenshot pixels. It publishes captures and exact-commit provenance. Check the individual run for a verified result (separate from physical iPhone execution).

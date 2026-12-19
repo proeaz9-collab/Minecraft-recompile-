@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <GameController/GameController.h>
 #import <AVFoundation/AVFoundation.h>
+#include <TargetConditionals.h>
 #include "HostSurface.h"
 #include "GuestBridge.h"
 #include "HomebrewMenu.h"
@@ -26,6 +27,9 @@
 @end
 @implementation HomebrewScreen {
     TouchCanvas *_canvas; UILabel *_status, *_guide;
+#if TARGET_OS_SIMULATOR
+    UIImageView *_softwareCanvas;
+#endif
     id<MTLCommandQueue> _queue;
     AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
     HBPointer _pointer; uint64_t _result;
@@ -49,7 +53,23 @@
     _guide.text=@"Tap a row, or move the gamepad stick and press A.";
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
+#if TARGET_OS_SIMULATOR
+    if (!dev || [NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-software"]) {
+        _guide.text=@"Simulator software display. Tap a row to activate.";
+        _softwareCanvas=[[UIImageView alloc] initWithFrame:CGRectZero];
+        _softwareCanvas.userInteractionEnabled=YES;
+        _softwareCanvas.layer.minificationFilter=kCAFilterNearest;
+        _softwareCanvas.layer.magnificationFilter=kCAFilterNearest;
+        UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(simulatorTap:)];
+        [_softwareCanvas addGestureRecognizer:tap];
+        [self.view addSubview:_softwareCanvas];
+        [self refreshSoftwareCanvas];
+        [self activateSimulatorProbeIfRequested];
+        return;
+    }
+#else
     if (!dev) { _guide.text=@"Metal is unavailable on this device."; return; }
+#endif
     _queue=[dev newCommandQueue];
     _canvas=[[TouchCanvas alloc] initWithFrame:CGRectZero device:dev];
     _canvas.colorPixelFormat=MTLPixelFormatBGRA8Unorm;
@@ -63,6 +83,9 @@
     NSNotificationCenter *n=NSNotificationCenter.defaultCenter;
     [n addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     [n addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
+#if TARGET_OS_SIMULATOR
+    [self activateSimulatorProbeIfRequested];
+#endif
 }
 
 - (void)viewDidLayoutSubviews {
@@ -73,9 +96,43 @@
     CGSize sz=CGSizeMake(floor(scale*HB_WIDTH),floor(scale*HB_HEIGHT));
     _status.frame=CGRectMake(CGRectGetMinX(safe)+8,CGRectGetMinY(safe)+2,safe.size.width-16,40);
     _guide.frame=CGRectMake(CGRectGetMinX(safe)+8,CGRectGetMaxY(safe)-62,safe.size.width-16,60);
-    _canvas.frame=CGRectMake(floor(CGRectGetMidX(safe)-sz.width/2),floor(CGRectGetMinY(safe)+44+(h-sz.height)/2),sz.width,sz.height);
+    CGRect area=CGRectMake(floor(CGRectGetMidX(safe)-sz.width/2),floor(CGRectGetMinY(safe)+44+(h-sz.height)/2),sz.width,sz.height);
+    _canvas.frame=area;
+#if TARGET_OS_SIMULATOR
+    _softwareCanvas.frame=area;
+#endif
 }
 
+#if TARGET_OS_SIMULATOR
+- (void)activateSimulatorProbeIfRequested {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-probe"]) {
+        hb_touch(&_pointer,.5f,.43f);
+        [self runGuestActivated:YES];
+    }
+}
+- (void)simulatorTap:(UITapGestureRecognizer *)gesture {
+    CGSize sz=_softwareCanvas.bounds.size;
+    if (sz.width<=0 || sz.height<=0) return;
+    CGPoint p=[gesture locationInView:_softwareCanvas];
+    [self touch:CGPointMake(p.x/sz.width,p.y/sz.height) began:YES];
+}
+- (void)refreshSoftwareCanvas {
+    if (!_softwareCanvas) return;
+    NSMutableData *data=[NSMutableData dataWithLength:HB_WIDTH*HB_HEIGHT*4];
+    BOOL ok=_showMenu ? hb_menu_frame(&_menu,_clearARGB,data.mutableBytes,data.length)
+                      : hb_frame(&_pointer,_result,data.mutableBytes,data.length);
+    if (!ok) return;
+    CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (provider && space) {
+        CGImageRef frame=CGImageCreate(HB_WIDTH,HB_HEIGHT,8,32,HB_WIDTH*4,space,
+            kCGBitmapByteOrder32Little|kCGImageAlphaPremultipliedFirst,provider,NULL,false,kCGRenderingIntentDefault);
+        if (frame) { _softwareCanvas.image=[UIImage imageWithCGImage:frame]; CGImageRelease(frame); }
+    }
+    if (provider) CGDataProviderRelease(provider);
+    if (space) CGColorSpaceRelease(space);
+}
+#endif
 - (void)touch:(CGPoint)pt began:(BOOL)began {
     hb_touch(&_pointer,(float)pt.x,(float)pt.y);
     [self runGuestActivated:began];
@@ -93,6 +150,9 @@
     _showMenu=effects.has_menu;
     if (_showMenu) hb_menu_update(&_menu,effects.menu_row,effects.menu_activated,_result==42);
     if (effects.wants_tone) [self playTone];
+#if TARGET_OS_SIMULATOR
+    [self refreshSoftwareCanvas];
+#endif
 }
 - (void)suspend:(NSNotification *)unused {
     _canvas.paused=YES; _last=0; [_player stop]; [_engine pause];

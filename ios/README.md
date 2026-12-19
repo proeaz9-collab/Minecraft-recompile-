@@ -75,3 +75,16 @@ in the **HomebrewAOT-Linux-ARM64-menu** artifact. Repository previews:
 [startup](../docs/homebrew-menu.png) and [probe passed](../docs/homebrew-run-probe.png).
 These are captures of Linux-rendered pixels, not iPhone screenshots. They
 are neither the original Minecraft menu nor evidence that Minecraft runs.
+
+### iPhone Simulator test
+
+On an Apple Silicon Mac with an installed iPhone Simulator runtime and
+Python Pillow, run `bash ios/test-simulator.sh`. It builds a separate,
+ad-hoc-signed Simulator bundle, boots a simulator, installs and launches
+the real app, and checks screen captures before and after activating
+**RUN PROBE**. A Simulator-only launch argument triggers the same
+guest-execution path as a tap. The screenshot check matches the rendered
+menu heading and the area containing **PROBE PASSED 42**. If the default
+display path is unavailable, the script can retry with its explicitly
+labeled UIKit software canvas. This is separate from the unsigned,
+arm64 **iPhoneOS** device IPA and is not physical hardware verification.

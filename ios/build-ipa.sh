@@ -16,9 +16,14 @@ fi
 elf="${HB_ELF:-$tmp/demo.elf}"
 if [[ -z "${HB_ELF:-}" ]]; then python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 python3 tools/ppu_aot.py "$elf" -o "$tmp/guest.c"
-sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-cc="$(xcrun --sdk iphoneos --find clang)"
-args=(-target arm64-apple-ios15.0 -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
+case "${HB_TARGET:-device}" in
+    device) platform=iphoneos; target=arm64-apple-ios15.0 ;;
+    simulator) platform=iphonesimulator; target=arm64-apple-ios15.0-simulator ;;
+    *) echo "Unknown HB_TARGET" >&2; exit 2 ;;
+esac
+sdk="$(xcrun --sdk "$platform" --show-sdk-path)"
+cc="$(xcrun --sdk "$platform" --find clang)"
+args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c "$tmp/guest.c" -o "$tmp/guest.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/ppu.c -o "$tmp/ppu.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HostSurface.c -o "$tmp/surface.o"
@@ -32,6 +37,17 @@ args=(-target arm64-apple-ios15.0 -isysroot "$sdk" -O2 -I runtime -I runtime/cel
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
+if [[ "$platform" == iphonesimulator ]]; then
+    plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
+    plutil -remove UIRequiredDeviceCapabilities "$app/Info.plist"
+    plutil -lint "$app/Info.plist"
+    # Ad-hoc signature is only for this local Simulator app, never the device IPA.
+    codesign --force --sign - "$app"
+    [[ ! -e "$out/HomebrewAOT.app" ]]
+    mv "$app" "$out/HomebrewAOT.app"
+    echo "iOS Simulator bundle: $out/HomebrewAOT.app"
+    exit 0
+fi
 plutil -lint "$app/Info.plist"
 # Apple Silicon linkers may insert an ad-hoc signature; artifact must be unsigned.
 if codesign -d "$app/HomebrewAOT" >/dev/null 2>&1; then codesign --remove-signature "$app/HomebrewAOT"; fi

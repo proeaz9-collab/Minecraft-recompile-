@@ -59,6 +59,38 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang binutils-powerpc64-linux-gnu
       - name: Translate and run compiler-generated PowerPC64 ELFv1 and ELFv2
         run: bash examples/test_compiled_guest.sh
+  ios-simulator:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record exact Simulator provenance
+        env:
+          DISPATCH_MODEL: ${{ inputs.contributor_model }}
+          DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
+        run: python3 tools/build_info.py --output build/simulator/build-info.json
+      - name: Install the PNG verification dependency
+        run: |
+          python3 -m venv "$RUNNER_TEMP/verify-menu"
+          "$RUNNER_TEMP/verify-menu/bin/pip" install 'Pillow==13.0.0'
+      - name: Boot and install on iPhone Simulator; inspect both rendered menu states
+        shell: bash
+        run: |
+          export HB_VERIFY_PYTHON="$RUNNER_TEMP/verify-menu/bin/python"
+          export HB_BUILD_INFO=build/simulator/build-info.json
+          bash ios/test-simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HomebrewAOT-iOS-Simulator-menu
+          path: |
+            build/simulator/*.png
+            build/simulator/*.json
+            build/simulator/render-result.txt
+          if-no-files-found: warn
+          retention-days: 7
   ipa:
     runs-on: macos-15
     timeout-minutes: 20
