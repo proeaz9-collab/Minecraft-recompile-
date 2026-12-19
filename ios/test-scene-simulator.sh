@@ -91,10 +91,13 @@ printf '%s\n' 'Verified crossing Z planes on/off in a separate original guest wi
 if [[ -n "${HB_SCANOUT_ELF:-}" ]]; then
     xcrun simctl terminate "$device" "$bundle"
     tmp_scanout="$(mktemp -d)"
-    HB_ELF="$HB_SCANOUT_ELF" HB_ENTRY_FORMAT=opd32 HB_BIND_HOMEBREW=1 HB_TARGET=simulator bash ios/build-ipa.sh "$tmp_scanout/build"
+    HB_SCANOUT_INPUT_ELF="$HB_SCANOUT_ELF" HB_SCANOUT_PREPARE_ONLY=0 HB_TARGET=simulator bash ios/build-ipa.sh "$tmp_scanout/build"
     xcrun simctl uninstall "$device" "$bundle"
     xcrun simctl install "$device" "$tmp_scanout/build/HomebrewAOT.app"
     data_dir="$(xcrun simctl get_app_container "$device" "$bundle" data)"
+    installed="$(xcrun simctl get_app_container "$device" "$bundle" app)"
+    python3 -B ios/scanout_assets.py verify "$installed/scanout-manifest.json" "$HB_SCANOUT_ELF"
+    cp "$installed/scanout-manifest.json" "$out/"
     launch="$(xcrun simctl launch "$device" "$bundle" --hb-scene-sequence --hb-scanout-test)"
     scan_pid="${launch##*: }"; [[ "$scan_pid" =~ ^[0-9]+$ ]]
     for flip in 1 2 3 4 5 6 7 8; do

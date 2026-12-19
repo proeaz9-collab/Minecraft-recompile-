@@ -210,9 +210,19 @@ To run the translated probes on another Linux target, set
 options when needed) and `HB_ABI_TEST_RUNNER` to its runner, e.g. `qemu-aarch64`
 for a static ARM64 host binary. The compiler for the original PowerPC guest and
 the native PSL1GHT post-link utility are unchanged. These two variables also
-apply to the other `compiler-abi` scripts named in the workflow. This verifies
-the original ELF and its portable eight-flip output; only Xcode can execute the
-actual Simulator/Metal phase, and that is not a physical iPhone test.
+apply to the other `compiler-abi` scripts named in the workflow. The portable check compiles the C staged by the same preparation path as
+the native app, compares the original ELF identity and checks all eight
+flips. To stop after staging without compiling for Linux or Apple:
+
+```bash
+HB_SCANOUT_INPUT_ELF="$out/scanout.elf" HB_SCANOUT_PREPARE_ONLY=1 \
+  bash ios/build-ipa.sh "$out"
+```
+
+The Simulator phase checks the manifest from the installed app against
+the staged ELF and requires that identity in the same process's per-flip
+evidence. Only Xcode can execute the actual Simulator/Metal phase; even that
+is not a physical iPhone test.
 
 **Local NV4097 target-0 experiment.** A separate narrow decoder can clear
 and rasterize opaque, flat-color, pretransformed guest array triangles into

@@ -37,7 +37,7 @@
     TouchCanvas *_canvas; UILabel *_status, *_guide;
 #if TARGET_OS_SIMULATOR
     UIImageView *_softwareCanvas;
-    NSString *_sceneMarker;
+    NSString *_sceneMarker,*_scanoutGuestHash;
     uint64_t _sequenceLeft;
     unsigned _firstDisplayID; BOOL _isScanoutProbe,_advanceScanout,_isMarkerProbe;
     unsigned _markerStep; NSTimer *_markerTimer;
@@ -74,6 +74,20 @@
         l.numberOfLines=0; l.textColor=UIColor.whiteColor; l.textAlignment=NSTextAlignmentCenter;
         [self.view addSubview:l];
     }
+#if TARGET_OS_SIMULATOR
+    if (_isScanoutProbe) {
+        NSURL *url=[NSBundle.mainBundle URLForResource:@"scanout-manifest" withExtension:@"json"];
+        NSData *manifest=url ? [NSData dataWithContentsOfURL:url] : nil;
+        id info=manifest ? [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL] : nil;
+        if (![info isKindOfClass:NSDictionary.class] ||
+            ![info[@"profile"] isEqual:@"original-psl1ght-gcm-scanout"] ||
+            ![info[@"guest_sha256"] isKindOfClass:NSString.class] ||
+            [(NSString *)info[@"guest_sha256"] length]!=64) {
+            _status.text=@"Missing original scanout build identity";return;
+        }
+        _scanoutGuestHash=info[@"guest_sha256"];
+    }
+#endif
     _status.font=[UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
     _guide.font=[UIFont systemFontOfSize:14];
     _pointer=(HBPointer){.5f,.5f,false}; _clearARGB=0xff142035u;
@@ -514,7 +528,7 @@
                 _sceneMarker=[NSTemporaryDirectory() stringByAppendingPathComponent:
                     [NSString stringWithFormat:@"hb-scanout-step-%llu",flips+1]];
         }
-        NSDictionary *proof=@{@"execution_environment":@"iOS Simulator",@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
+        NSMutableDictionary *proof=[@{@"execution_environment":@"iOS Simulator",@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
                               @"queue_drains":@(_machine.queue.drains),@"queue_wraps":@(_machine.queue.wraps),
                               @"array_frames":@(_machine.queue.array_frames),@"vertices_fetched":@(_machine.queue.vertices_fetched),
                               @"indexed_frames":@(_machine.queue.indexed_frames),@"indices_fetched":@(_machine.queue.indices_fetched),
@@ -525,7 +539,8 @@
                               @"surface_triangles":@(_machine.queue.surface_triangles),@"surface_fragments":@(_machine.queue.surface_fragments),
                               @"texture_draws":@(_machine.queue.texture_draws),@"local_texture_draws":@(_machine.queue.local_texture_draws),
                               @"texture_samples":@(_machine.queue.texture_samples),
-                              @"public_gcm":@(_machine.queue.gcm),@"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
+                              @"public_gcm":@(_machine.queue.gcm),@"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)} mutableCopy];
+        if(_isScanoutProbe) proof[@"original_elf_sha256"]=_scanoutGuestHash;
         NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
         [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:proofName] atomically:YES];
     }

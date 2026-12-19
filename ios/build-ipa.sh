@@ -23,6 +23,21 @@ texture_source="${HB_SPU_TEXTURE_INPUT_DIR:-}"
 texture_prepare="${HB_SPU_TEXTURE_PREPARE_ONLY:-0}"
 alpha_source="${HB_ALPHA_INPUT_ELF:-}"
 alpha_prepare="${HB_ALPHA_PREPARE_ONLY:-0}"
+scanout_source="${HB_SCANOUT_INPUT_ELF:-}"
+scanout_prepare="${HB_SCANOUT_PREPARE_ONLY:-0}"
+if [[ "$scanout_prepare" == 1 && -z "$scanout_source" ]];then
+    echo 'HB_SCANOUT_PREPARE_ONLY requires HB_SCANOUT_INPUT_ELF' >&2;exit 2
+fi
+if [[ -n "$scanout_source" ]];then
+    if [[ -n "${HB_ELF:-}${HB_OPD32_ROOTS:-}${HB_ENTRY_FORMAT:-}$texture_source$alpha_source" ||
+          "$spu_demo" == 1 || "$spu_prepare" == 1 || "$texture_prepare" == 1 || "$alpha_prepare" == 1 ||
+          "${HB_SCENE_DEMO:-0}" == 1 || "${HB_MARKER_DEMO:-0}" == 1 || "${HB_MARKER_PREPARE_ONLY:-0}" == 1 ||
+          "${HB_STATIC_TLS:-0}" == 1 || "$bind_sysfs" == 1 ]];then
+        echo 'Scanout profile requires its own original ELF, not another input profile.' >&2;exit 2
+    fi
+    elf="$tmp/scanout.elf"; entry_format=opd32; bind_homebrew=1
+    python3 -B ios/scanout_assets.py prepare "$scanout_source" "$tmp" "$app"
+fi
 if [[ "$alpha_prepare" == 1 && -z "$alpha_source" ]];then
     echo 'HB_ALPHA_PREPARE_ONLY requires HB_ALPHA_INPUT_ELF' >&2;exit 2
 fi
@@ -71,7 +86,7 @@ if [[ "$marker_demo" == 1 ]];then
     entry_format=opd32;bind_homebrew=1
     python3 -B ios/marker_assets.py "$elf" "$app"
 fi
-if [[ -z "${HB_ELF:-}$texture_source$alpha_source" && "$spu_demo" != 1 ]]; then
+if [[ -z "${HB_ELF:-}$texture_source$alpha_source$scanout_source" && "$spu_demo" != 1 ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
@@ -87,6 +102,12 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$scanout_prepare" == 1 ]];then
+    mkdir "$out/scanout-prepared"
+    install -m 644 "$tmp/guest.c" "$app/scanout-manifest.json" "$out/scanout-prepared"
+    printf '%s\n' 'Prepared the scanout C and build identity only: no Apple binary or IPA.'
+    exit 0
+fi
 if [[ "$alpha_prepare" == 1 ]];then
     mkdir "$out/alpha-prepared"
     install -m 644 "$tmp/guest.c" "$elf" "$app/alpha-manifest.json" "$out/alpha-prepared"
@@ -117,6 +138,9 @@ case "${HB_TARGET:-device}" in
     simulator) platform=iphonesimulator; target=arm64-apple-ios15.0-simulator ;;
     *) echo "Unknown HB_TARGET" >&2; exit 2 ;;
 esac
+if [[ -n "$scanout_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
+    echo 'Native scanout build needs macOS with Xcode. Linux can only prepare and verify it.' >&2;exit 2
+fi
 if [[ -n "$alpha_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
     echo 'Native alpha build needs macOS with Xcode. Linux can only prepare and verify the fixture.' >&2;exit 2
 fi
