@@ -1,4 +1,5 @@
 #include "spu.h"
+#include <stdlib.h>
 #include <string.h>
 
 enum { OUT_MBOX = 28, IN_MBOX = 29, PC_MASK = SPU_LS_SIZE - 4, Q_MASK = SPU_LS_SIZE - 16 };
@@ -8,6 +9,7 @@ enum {
 };
 enum {
     MFC_PUT = 0x20, MFC_PUTB, MFC_PUTF, MFC_GET = 0x40, MFC_GETB, MFC_GETF,
+    MFC_GETL = 0x44, MFC_GETLB, MFC_GETLF,
     MFC_BARRIER = 0xc0, MFC_EIEIO = 0xc8, MFC_SYNC = 0xcc, MFC_MAX_SIZE = 16 * 1024
 };
 
@@ -61,29 +63,81 @@ static void insertion_control(uint32_t dst[4], uint32_t address, unsigned width)
         dst[k] = word;
     }
 }
+static bool mfc_transfer_shape(uint32_t lsa, uint64_t ea, uint32_t len) {
+    if (!len || len > MFC_MAX_SIZE || lsa >= SPU_LS_SIZE || len > SPU_LS_SIZE - lsa)
+        return false;
+    const uint32_t alignment = len < 16 ? len : 16;
+    if (len < 16 ? (len & (len - 1)) : (len & 15)) return false;
+    return !((ea | lsa) & (alignment - 1)) && !((ea ^ lsa) & 15) &&
+           ea <= UINT64_MAX - (len - 1);
+}
+
+typedef struct { uint64_t ea; uint32_t lsa, len, next; } MfcListRead;
+static SpuResult mfc_list_item(const Spu *s, uint32_t at, uint32_t cursor, MfcListRead *entry) {
+    const uint32_t header = read_be(s->ls + at);
+    if (header & UINT32_C(0x80000000)) return SPU_UNSUPPORTED_DMA; /* stall/notify */
+    if (header & UINT32_C(0x7fff8000)) return SPU_BAD_DMA;
+    entry->len = header;
+    entry->ea = ((uint64_t)s->mfc.eah << 32) | read_be(s->ls + at + 4);
+    entry->lsa = cursor + (entry->len < 16 ? (uint32_t)(entry->ea & 15u) : 0);
+    if (!mfc_transfer_shape(entry->lsa,entry->ea,entry->len)) return SPU_BAD_DMA;
+    entry->next = (entry->lsa + entry->len + 15u) & ~15u;
+    return SPU_CONTINUE;
+}
+
+static SpuResult mfc_get_list(Spu *s) {
+    const SpuMfc *m = &s->mfc;
+    if (!m->resolve || m->tag >= 32 || (m->lsa & 15u) || m->lsa >= SPU_LS_SIZE ||
+        !m->size || m->size > MFC_MAX_SIZE || (m->size & 7u) ||
+        (m->eal & 7u) || m->eal >= SPU_LS_SIZE || m->size > SPU_LS_SIZE - m->eal)
+        return SPU_BAD_DMA;
+    const uint32_t end = m->eal + m->size;
+    uint32_t cursor = m->lsa;
+    MfcListRead entry;
+    for (uint32_t at = m->eal; at < end; at += 8) {
+        const SpuResult result = mfc_list_item(s,at,cursor,&entry);
+        if (result != SPU_CONTINUE) return result;
+        cursor = entry.next;
+    }
+    /* Hardware doesn't guarantee behavior when a list changes during its own
+     * execution. Reject overlap and retain existing bytes in alignment gaps. */
+    if (m->lsa < end && m->eal < cursor) return SPU_BAD_DMA;
+    const uint32_t span = cursor - m->lsa;
+    uint8_t *stage = malloc(span);
+    if (!stage) return SPU_BAD_DMA;
+    memcpy(stage,s->ls + m->lsa,span);
+    cursor = m->lsa;
+    SpuResult result = SPU_CONTINUE;
+    for (uint32_t at = m->eal; at < end; at += 8) {
+        result = mfc_list_item(s,at,cursor,&entry);
+        if (result != SPU_CONTINUE) break;
+        uint8_t *main_mem = m->resolve(m->context,entry.ea,entry.len,false);
+        if (!main_mem) { result = SPU_BAD_DMA; break; }
+        /* A cooperative host may return the same read scratch each time. */
+        memcpy(stage + (entry.lsa - m->lsa),main_mem,entry.len);
+        cursor = entry.next;
+    }
+    if (result == SPU_CONTINUE) memcpy(s->ls + m->lsa,stage,span);
+    free(stage);
+    return result;
+}
+
 static SpuResult mfc_execute(Spu *s, uint32_t cmd) {
     SpuMfc *m = &s->mfc;
     bool put;
     switch (cmd) {
         case MFC_PUT: case MFC_PUTB: case MFC_PUTF: put = true; break;
         case MFC_GET: case MFC_GETB: case MFC_GETF: put = false; break;
+        case MFC_GETL: case MFC_GETLB: case MFC_GETLF: return mfc_get_list(s);
         case MFC_BARRIER: case MFC_EIEIO: case MFC_SYNC:
             /* The cooperative queue is already drained. These are ordering
              * commands, not memory transfers or tag-status requests. */
             return m->tag < 32 ? SPU_CONTINUE : SPU_BAD_DMA;
         default: return SPU_UNSUPPORTED_DMA;
     }
-    const uint32_t len = m->size;
-    /* Empty DMA is intentionally outside this profile. */
-    if (!len || len > MFC_MAX_SIZE || m->tag >= 32 ||
-        m->lsa >= SPU_LS_SIZE || len > SPU_LS_SIZE - m->lsa)
-        return SPU_BAD_DMA;
     const uint64_t ea = ((uint64_t)m->eah << 32) | m->eal;
-    const uint32_t alignment = len < 16 ? len : 16;
-    if (len < 16 ? (len & (len - 1)) : (len & 15)) return SPU_BAD_DMA;
-    if ((ea & (alignment - 1)) || (m->lsa & (alignment - 1)) ||
-        ((ea ^ m->lsa) & 15) || ea > UINT64_MAX - (len - 1) || !m->resolve)
-        return SPU_BAD_DMA;
+    const uint32_t len = m->size;
+    if (m->tag >= 32 || !m->resolve || !mfc_transfer_shape(m->lsa,ea,len)) return SPU_BAD_DMA;
     uint8_t *main_mem = m->resolve(m->context, ea, len, put);
     if (!main_mem) return SPU_BAD_DMA;
     uint8_t *local = s->ls + m->lsa;

@@ -781,3 +781,16 @@ the resulting tag snapshot. Its fault case still unwinds the entire
 group. The Cell suite covers the remaining GET/PUT variants, rejected
 addresses and tags, and snapshots unaffected by ordering commands.
 See [IBM's MFC commands guide](https://arcm.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/accessibility/sdkpt/cbet_3mfccomms.html).
+
+54. **Local: SPU GET list DMA with all-or-nothing local writes.**
+The synchronous runtime supports non-stalling GETL/GETLB/GETLF starting
+at a quadword-aligned local destination. It checks descriptor sizes and
+alignment, refuses self-overlap and maintains offsets for short items.
+Every input is copied before the next span is resolved, so reuse of the
+host read scratch is safe. A rejected later read leaves the local store
+unchanged; the public LV2 group continues to roll back its staged PPU
+writes. See [Cell Broadband Engine Architecture 1.02, §§7.4–7.5](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf).
+The compiled PPU fixture runs an original SPU gather from staged guest
+data and a separate guarded word, then checks the short result's offset
+and the final transaction. An unmapped second span is tested separately.
+PUT lists, stall events and asynchronous timing remain unimplemented.

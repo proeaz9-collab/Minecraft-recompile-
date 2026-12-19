@@ -25,7 +25,8 @@ static _Alignas(16) volatile struct {
 static _Alignas(16) const u32 read_only[4]={0xdeadbeefu,0xfffffffdu,0xabcdefabu,0x12345678u};
 static const char whole[]="/app_home/whole.elf",narrow[]="/app_home/narrow.elf",
                   late[]="/app_home/late.elf",limit[]="/app_home/limit.elf",
-                  insert[]="/app_home/insert.elf",insertlate[]="/app_home/insertlate.elf";
+                  insert[]="/app_home/insert.elf",insertlate[]="/app_home/insertlate.elf",
+                  gather[]="/app_home/gather.elf",gatherbad[]="/app_home/gatherbad.elf";
 
 static inline u32 reserve(volatile u32 *at){
     u32 value;
@@ -76,6 +77,21 @@ static int failed(const char *path,u64 get,u64 put){
     return destroy(g)?6:0;
 }
 
+static unsigned insert_case(const char *path,u64 ea){
+    u32 g,one,two,out=TAG,cause=TAG;
+    /* Insertion must preserve the bytes produced by the first (staged) SPU.
+       Byte 1, halfword 6 and word 12 are replaced; all other bytes survive. */
+    block.data[0]=0x11223344u; block.data[1]=0x55667788u;
+    block.data[2]=0x99aabbccu; block.data[3]=0xddeeff00u;
+    if(create(&g,2) || prep(&one,g,0,whole,ea,ea) || prep(&two,g,1,path,ea,ea) ||
+       start(g) || !guards())return 24;
+    if(block.data[0]!=0x11e9334bu || block.data[1]!=0x55660be9u ||
+       block.data[2]!=0x99aabbd3u || block.data[3]!=0x89abcdefu)return 25;
+    if(join(g,&cause,&out) || cause!=2 || out || status(one,&out) || out!=0x1122334bu ||
+       status(two,&out) || out!=0x11e9334bu || destroy(g))return 26;
+    return 0;
+}
+
 unsigned long guest_entry(void){
     const u64 ea=(u64)&block.data[0],ro=(u64)read_only;
     if(sc(169,2,0,0,0,0,0))return 10;
@@ -85,6 +101,7 @@ unsigned long guest_entry(void){
     if(failed(whole,ea+2,ea))return 14;
     if(failed(limit,ea,ea))return 15;
     if(failed(insertlate,ea,ea))return 23;
+    if(failed(gatherbad,ea,ea))return 27;
     u32 g,one,two,out=TAG,cause=TAG;
     reset();
     if(create(&g,2) || prep(&one,g,0,whole,ea,ea) || prep(&two,g,1,narrow,ea,ea+4))return 16;
@@ -99,15 +116,9 @@ unsigned long guest_entry(void){
        status(one,&out) || out!=0xdeadbef6u || destroy(g))return 21;
     if(block.data[0]!=0xdeadbef6u || block.data[1]!=4 || block.data[2]!=0xabcdefb2u ||
        block.data[3]!=0x1234567fu || !guards())return 22;
-    /* Insertion must preserve the bytes produced by the first (staged) SPU.
-       Byte 1, halfword 6 and word 12 are replaced; all other bytes survive. */
-    block.data[0]=0x11223344u; block.data[1]=0x55667788u;
-    block.data[2]=0x99aabbccu; block.data[3]=0xddeeff00u;
-    if(create(&g,2) || prep(&one,g,0,whole,ea,ea) || prep(&two,g,1,insert,ea,ea) ||
-       start(g) || !guards())return 24;
-    if(block.data[0]!=0x11e9334bu || block.data[1]!=0x55660be9u ||
-       block.data[2]!=0x99aabbd3u || block.data[3]!=0x89abcdefu)return 25;
-    if(join(g,&cause,&out) || cause!=2 || out || status(one,&out) || out!=0x1122334bu ||
-       status(two,&out) || out!=0x11e9334bu || destroy(g))return 26;
+    const unsigned simple=insert_case(insert,ea);
+    if(simple)return simple;
+    const unsigned listed=insert_case(gather,ea);
+    if(listed)return listed+5;
     return 42;
 }

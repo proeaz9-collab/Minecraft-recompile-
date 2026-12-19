@@ -5,9 +5,9 @@ from make_spu_run_fixture import build,il,rr
 from make_spu_selection_fixture import imm
 from make_spu_shuffle_fixture import shufb
 
-def get_code(command=0x40):
+def get_code(command=0x40, eal_register=3):
     # Guest arguments supply guest effective addresses via preferred words.
-    return [il(7,0x100),rr(0x10d,7,16),rr(0x10d,3,18),
+    return [il(7,0x100),rr(0x10d,7,16),rr(0x10d,eal_register,18),
             il(8,16),rr(0x10d,8,19),il(9,1),rr(0x10d,9,20),
             il(10,command),rr(0x10d,10,21)]
 
@@ -22,8 +22,25 @@ def encode(mode):
     code.extend([rr(0x10d,11,28),0x102])
     return code
 
-def encode_insert(fail):
-    code=get_code(0x41)+[  # GET with barrier.
+def gather_code(bad):
+    code = [il(19,0x180), il(20,16), il(21,4)]  # Two big-endian size/EA descriptors.
+    if bad:
+        code += [imm(0x208,24,0xf100), imm(0x304,24,4)]
+    else:
+        code += [(0xe0<<21)|(20<<14)|(3<<7)|24]  # ai $24,$3,20 (a word in the guard).
+    for source, byte in ((3,4),(21,8),(24,12)):
+        code += [rr(0x1f6,22,19,byte), shufb(20,source,20,22)]
+    code += [rr(0x120,20,19)] + get_code(0x45,19)
+    code += [
+        rr(0x1a0,24,7,1), # The short result begins four bytes into the next quad.
+        imm(0x208,19,0x0405), imm(0x304,19,0x0607), shufb(24,24,24,19),
+        imm(0x208,25,0xb0b0), imm(0x304,25,0xb0b0), rr(0x3c0,24,24,25),
+        (0x108<<21)|(2<<7)|24, 0xffffffff,
+    ]
+    return code
+
+def encode_insert(fail, gather=None):
+    code=(get_code(0x41) if gather is None else gather_code(gather=="bad"))+[
         rr(0x1a0,11,7), il(13,0x0be9),
         rr(0x1f4,14,7,1), shufb(11,13,11,14),  # byte 1
         il(12,7), rr(0x1d5,14,7,12), shufb(11,13,11,14),  # aligned bytes 6-7
@@ -46,3 +63,5 @@ if __name__=='__main__':
         d.joinpath(name+'.elf').write_bytes(build(encode(name)))
     for name in ('insert','insertlate'):
         d.joinpath(name+'.elf').write_bytes(build(encode_insert(name=='insertlate')))
+    for name in ('gather','gatherbad'):
+        d.joinpath(name+'.elf').write_bytes(build(encode_insert(False,'bad' if name=='gatherbad' else 'ok')))
