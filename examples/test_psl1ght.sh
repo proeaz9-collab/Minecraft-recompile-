@@ -23,10 +23,11 @@ done
 sha256sum homebrew.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" homebrew.elf --entry-format opd32 --bind-sysfs -o program.c
 sha256sum -c unchanged
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
+"${HB_FS_TEST_CC:-${CC:-cc}}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
     program.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf}.c "$root/examples/import_probe.c" -o run
-./run
+if [[ -n "${HB_FS_TEST_RUNNER:-}" ]];then "$HB_FS_TEST_RUNNER" ./run;else ./run;fi
 python3 -B "$root/examples/check_psl1ght_layout.py" homebrew.elf
+if [[ -n "${HB_FS_TEST_OUTPUT:-}" ]];then cp homebrew.elf "$HB_FS_TEST_OUTPUT";fi
 
 # Same real CRT/ld/postlink, now two upstream stub libraries. No graphics
 # private ABI or synthetic syscall in the original guest.

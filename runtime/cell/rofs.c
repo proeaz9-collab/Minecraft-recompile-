@@ -64,9 +64,34 @@ static uint32_t open_file(PpuState *s,CellFs *fs) {
     return E_MFILE;
 }
 
+static uint32_t seek_file(PpuState *s,CellFs *fs,size_t k) {
+    const uint64_t delta=s->r[4], whence=s->r[5], out=s->r[6];
+    const CellAsset *a=&fs->assets[fs->fd[k].asset-1];
+    uint64_t base, offset;
+    switch(whence) {
+        case 0: base=0; break;
+        case 1: base=fs->fd[k].offset; break;
+        case 2: base=a->length; break;
+        default: return E_ARG;
+    }
+    /* r4 holds the two's-complement guest s64. Avoid host signed overflow
+       and any pointer arithmetic, including for seeks beyond EOF. */
+    if(delta>INT64_MAX) {
+        const uint64_t magnitude=0-delta;
+        if(magnitude>base)return E_ARG;
+        offset=base-magnitude;
+    } else {
+        if(delta>INT64_MAX-base)return E_ARG;
+        offset=base+delta;
+    }
+    if(!out || ppu_write(s,out,8,offset)!=PPU_OK)return E_FAULT;
+    fs->fd[k].offset=offset;
+    return 0;
+}
+
 uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
     if(s->r[11]==801)return open_file(s,fs);
-    if(s->r[11]!=802 && s->r[11]!=804)return E_ARG;
+    if(s->r[11]!=802 && s->r[11]!=804 && s->r[11]!=818)return E_ARG;
     uint64_t fd=s->r[3],buf=s->r[4],want=s->r[5],count_out=s->r[6];
     int good=fs && fd>=3 && fd<3+CELL_FS_FDS && fs->fd[fd-3].asset;
     if(s->r[11]==804) {
@@ -74,6 +99,7 @@ uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
         fs->fd[fd-3].asset=0;
         return 0;
     }
+    if(s->r[11]==818)return good ? seek_file(s,fs,(size_t)(fd-3)) : E_BADFD;
     if(!count_out || !ppu_writable(s,count_out,8))return E_FAULT;
     if(!good || !buf || buf>UINT32_MAX) {
         (void)ppu_write(s,count_out,8,0);
@@ -81,11 +107,12 @@ uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
     }
     size_t k=(size_t)(fd-3);
     const CellAsset *a=&fs->assets[fs->fd[k].asset-1];
-    size_t left=a->length-fs->fd[k].offset;
+    const uint64_t offset=fs->fd[k].offset;
+    size_t left=offset<a->length ? a->length-(size_t)offset : 0;
     size_t n=left<65536 ? left : 65536; /* bounded single call; short read is allowed */
     if(want<n)n=(size_t)want;
     if(n && ((buf<count_out+8 && count_out<buf+n) ||
-             ppu_store_bytes(s,buf,a->bytes+fs->fd[k].offset,n)!=PPU_OK)) {
+             ppu_store_bytes(s,buf,a->bytes+(size_t)offset,n)!=PPU_OK)) {
         (void)ppu_write(s,count_out,8,0);
         return E_FAULT;
     }

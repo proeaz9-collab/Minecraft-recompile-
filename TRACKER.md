@@ -867,3 +867,13 @@ unchanged (16 pixels). Native Linux and ARM64/QEMU checks compare all three
 frames and the original ELFs byte for byte. The iOS preparation profile
 pins the replacement SPU worker and runs the same BGRA conversion locally;
 Apple execution and Minecraft remain untested.
+
+61. **Local: seek within a mounted read-only homebrew asset.**
+The standard `sysFsLseek` import now binds to LV2 call 818. Each open
+handle has an independent signed-range cursor. Guests can seek relative
+to the start, current position or end, and can read EOF after a seek
+beyond the asset. Failures do not update the cursor or result slot.
+An original compiled PSL1GHT guest seeks to an indexed word in two
+different mounted assets; the Cell tests also check negative and overflowing
+seeks, closed handles and a result crossing a mapped boundary. No host
+filesystem access is added.

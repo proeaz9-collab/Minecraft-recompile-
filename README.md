@@ -136,12 +136,12 @@ process environment.
 ### Original homebrew sys_fs import profile
 
 With `--bind-sysfs`, the offline translator reads the ELF's named
-`.lib.stub` section (44-byte function-import records) and resolves the three
-supported public `sys_fs` file NIDs: open, read and close. Known writable
+`.lib.stub` section (44-byte function-import records) and resolves the four
+supported public `sys_fs` file NIDs: open, read, close and seek. Known writable
 four-byte import slots in the loader's private image receive compact
 descriptors pointing at tiny statically translated PPC adapters. The input
 file is never rewritten. Open's five-argument library call is adapted to
-the six-argument read-only LV2 service; read and close share their argument
+the six-argument read-only LV2 service; read, seek and close share their argument
 layouts. The backend only sees the machine's explicitly mounted immutable
 buffers. There is no host path resolution, arbitrary module loading or runtime
 code generation. Granting access to the filesystem of the computer is **not**
