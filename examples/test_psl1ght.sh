@@ -128,3 +128,24 @@ run_texture(){
 run_texture texture_worker.elf texture.hbpack
 HB_SPU_TEXTURE_FRAMES="${HB_SPU_TEXTURE_CONTROL_FRAMES:-}" run_texture texture_control.elf texture.hbpack --no-retarget
 if [[ -n "${HB_SPU_TEXTURE_OUTPUT:-}" ]];then cp spu_texture.elf texture_worker.elf texture.hbpack "$HB_SPU_TEXTURE_OUTPUT/";fi
+
+# Exact fragment cutouts from real public GCM commands; no blending hardware.
+for mode in alpha bad_alpha;do
+    flags=()
+    if [[ "$mode" == bad_alpha ]];then flags+=(-DHB_BAD_ALPHA=1);fi
+    "${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+        -fno-stack-protector -fno-pic "${flags[@]}" -S "$root/examples/psl1ght_alpha_guest.c" -o "$mode.s"
+    "$as" -a64 "$mode.s" -o "$mode.o"
+    "$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o "$mode.o" stubs.o gcm.o meta.o -o "$mode.elf"
+    ./postlink "$mode.elf"
+    sha256sum "$mode.elf" > unchanged
+    python3 -B "$root/tools/ppu_aot.py" "$mode.elf" --entry-format opd32 --bind-homebrew -o "$mode.c"
+    sha256sum -c unchanged
+    "${HB_ALPHA_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+        "$mode.c" "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
+        "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_alpha_probe.c" -lm -o "$mode"
+    args=()
+    if [[ "$mode" == bad_alpha ]];then args+=(--bad-alpha);fi
+    if [[ -n "${HB_ALPHA_TEST_RUNNER:-}" ]];then "$HB_ALPHA_TEST_RUNNER" "./$mode" "${args[@]}";else "./$mode" "${args[@]}";fi
+done
+if [[ -n "${HB_ALPHA_TEST_OUTPUT:-}" ]];then cp alpha.elf bad_alpha.elf "$HB_ALPHA_TEST_OUTPUT/";fi

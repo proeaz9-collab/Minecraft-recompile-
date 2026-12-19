@@ -927,3 +927,13 @@ or overlapping records, truncation and invalid colors fail before scanout.
 The tested iOS preparation profile pins the guest, worker and pack and
 produces the same BGRA frames locally; neither Xcode nor an Apple device
 was used.
+
+67. **Local: textured alpha cutouts in the shared software GCM scanout.**
+The bounded local TEX0 path accepts one explicit NV4097 alpha enable,
+comparison and reference per draw. Rejected texels do not modify the
+render target; accepted texels preserve the source ARGB value. Samples
+and writes are counted separately. The original public-PSL1GHT guest
+checks the eight comparisons and disabled state using alpha values
+0, 127, 128 and 255. A negative fixture is rejected before the flip.
+This is not blending, and neither iOS execution nor retail graphics were
+tested.

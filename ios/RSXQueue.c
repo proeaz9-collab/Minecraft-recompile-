@@ -133,7 +133,7 @@ static bool word(Reader *r,uint32_t *v){
        ppu_read(r->s,(uint64_t)r->q->base+(r->pos-r->q->io),4,&data)!=PPU_OK)return false;
     r->spent++;r->pos+=4;*v=(uint32_t)data;return true;
 }
-/* Narrow NV4097 target-0 profile: pretransformed opaque triangles and/or
+/* Narrow NV4097 target-0 profile: pretransformed triangles and/or
  * a color clear. Target setup and all commands must fit in the same drain.
  * All parsing, validation and rasterization precede any guest-memory write. */
 enum { TEX_MAX=16 };
@@ -142,7 +142,8 @@ typedef struct {uint32_t texel[TEX_MAX*TEX_MAX];unsigned w,h;} TextureImage;
 typedef struct {
     uint32_t pitch,offset,x,y,w,h,color;
     TextureSetup texture;
-    bool textured;
+    uint32_t alpha_func,alpha_ref;
+    bool textured,alpha_configured,alpha_test;
     bool clear;
     size_t draw_at;
 } LocalTarget;
@@ -154,7 +155,7 @@ static uint32_t from_be(const uint8_t *p){
     return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];
 }
 static bool target_plan(const uint8_t *p,size_t len,LocalTarget *v){
-    const unsigned setup=511,color=512,texture_mask=0x3fc00;
+    const unsigned setup=511,color=512,texture_mask=0x3fc00,alpha_mask=0x1c0000;
     unsigned seen=0;size_t at=0;v->draw_at=len;
     while(at<len){
         uint32_t h=from_be(p+at);
@@ -178,6 +179,9 @@ static bool target_plan(const uint8_t *p,size_t len,LocalTarget *v){
                 case 0x20c:bit=16;v->pitch=arg;break;
                 case 0x210:bit=32;v->offset=arg;break;
                 case 0x220:bit=64;if(arg!=1)return false;break;
+                case 0x304:bit=1u<<18;if(arg>1)return false;v->alpha_test=arg!=0;break;
+                case 0x308:bit=1u<<19;if(arg<0x200 || arg>0x207)return false;v->alpha_func=arg;break;
+                case 0x30c:bit=1u<<20;if(arg>255)return false;v->alpha_ref=arg;break;
                 case 0x8c0:bit=128;v->x=arg&65535;v->w=arg>>16;break;
                 case 0x8c4:bit=256;v->y=arg&65535;v->h=arg>>16;break;
                 case 0x1a00:bit=1u<<10;v->texture.offset=arg;break;/* slot 0 */
@@ -206,6 +210,8 @@ static bool target_plan(const uint8_t *p,size_t len,LocalTarget *v){
     }
     v->textured=(seen&texture_mask)!=0;
     if(v->textured && ((seen&texture_mask)!=texture_mask || v->draw_at==len))return false;
+    v->alpha_configured=(seen&alpha_mask)!=0;
+    if(v->alpha_configured && (!v->textured || (seen&alpha_mask)!=alpha_mask))return false;
     return (seen&setup)==setup && (v->clear || (v->draw_at<len && !(seen&color))) &&
            !(v->offset&63) && v->offset<HB_LOCAL_BYTES && !(v->pitch&63) &&
            v->pitch>=HB_SCAN_W*4 && v->pitch<=HB_LOCAL_BYTES &&
@@ -237,7 +243,8 @@ static bool read_texture(const LocalTarget *dst,const HBRSXQueue *q,PpuState *s,
     /* Reload visible texels each drain, ignoring padding. */
     for(unsigned y=0;y<t->h;y++)for(unsigned x=0;x<t->w;x++){
         uint64_t argb;
-        if(ppu_read(s,(uint64_t)base+off+y*t->pitch+4*x,4,&argb)!=PPU_OK || (argb>>24)!=255)return false;
+        if(ppu_read(s,(uint64_t)base+off+y*t->pitch+4*x,4,&argb)!=PPU_OK ||
+           (!dst->alpha_configured && (argb>>24)!=255))return false;
         tex->texel[y*t->w+x]=(uint32_t)argb;
     }
     return true;
@@ -260,8 +267,21 @@ static uint32_t sample(const TextureImage *tex,const HBTextureUV *v,const int32_
     if(y>=tex->h)y=tex->h-1;
     return tex->texel[y*tex->w+x];
 }
+static bool alpha_pass(uint32_t func,uint32_t src,uint32_t ref){
+    switch(func){
+        case 0x200:return false;
+        case 0x201:return src<ref;
+        case 0x202:return src==ref;
+        case 0x203:return src<=ref;
+        case 0x204:return src>ref;
+        case 0x205:return src!=ref;
+        case 0x206:return src>=ref;
+        case 0x207:return true;
+        default:return false;
+    }
+}
 static bool target_draw(const LocalTarget *t,const HBScene *s,TargetWrites *out,unsigned *fragments,
-                        const TextureImage *tex,const HBTextureUV *uv){
+                        const TextureImage *tex,const HBTextureUV *uv,unsigned *samples,unsigned *rejected){
     /* The shared array decoder already checked finite coordinates, opacity
      * and vertex count. This profile further requires whole-pixel XY, Z=0,
      * uniform color per triangle and no depth state. Coordinates are doubled
@@ -285,7 +305,15 @@ static bool target_draw(const LocalTarget *t,const HBScene *s,TargetWrites *out,
             Point c={(int32_t)(2*x+1),(int32_t)(2*y+1)};
             int32_t w[3]={edge(p[1],p[2],c),edge(p[2],p[0],c),edge(p[0],p[1],c)};
             if(covered(p[1],p[2],w[0]) && covered(p[2],p[0],w[1]) && covered(p[0],p[1],w[2])){
-                pixel(out,x,y,tex?sample(tex,v,w,area):color);(*fragments)++;
+                uint32_t argb=color;
+                if(tex){
+                    argb=sample(tex,v,w,area);(*samples)++;
+                    if(t->alpha_test && !alpha_pass(t->alpha_func,argb>>24,t->alpha_ref)){
+                        (*rejected)++;
+                        continue;
+                    }
+                }
+                pixel(out,x,y,argb);(*fragments)++;
             }
         }
     }
@@ -318,7 +346,7 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
     HBQueueFrame pending={0};size_t offset=0;bool arrays=false;unsigned index_reads=0;
     LocalTarget target={0};TargetWrites staged={0};
     bool local=used>=8 && (from_be(wire)&0x1ffc)==0x194;
-    unsigned triangles=0,fragments=0;
+    unsigned triangles=0,fragments=0,samples=0,rejected=0;
     if(local){
         if(!q->gcm || !q->local_mapped || !target_plan(wire,used,&target) ||
            !span(s,(uint64_t)HB_LOCAL_BASE+target.offset,(HB_SCAN_H-1)*target.pitch+4*HB_SCAN_W))return false;
@@ -332,9 +360,9 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
                 TextureImage tex;HBTextureUV uv[HB_SCENE_MAX_VERTICES];
                 if(!read_texture(&target,q,s,&tex) ||
                    !hb_rsx_textured_arrays(cmd,n,s,q->mem_base,q->mem_io,q->mem_size,&draw,&index_reads,uv) ||
-                   !target_draw(&target,&draw,&staged,&fragments,&tex,uv))return false;
+                   !target_draw(&target,&draw,&staged,&fragments,&tex,uv,&samples,&rejected))return false;
             }else if(!hb_rsx_arrays(cmd,n,s,q->mem_base,q->mem_io,q->mem_size,&draw,&index_reads) ||
-                     !target_draw(&target,&draw,&staged,&fragments,NULL,NULL))return false;
+                     !target_draw(&target,&draw,&staged,&fragments,NULL,NULL,&samples,&rejected))return false;
             triangles=draw.count/3;
         }
         offset=used;
@@ -374,7 +402,7 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
         if(target.clear){q->surface_clears++;q->surface_clear_pixels+=(uint64_t)target.w*target.h;}
         q->surface_triangles+=triangles;q->surface_fragments+=fragments;
         if(target.textured){
-            q->texture_draws++;q->texture_samples+=fragments;
+            q->texture_draws++;q->texture_samples+=samples;q->alpha_rejected+=rejected;
             if(target.texture.local)q->local_texture_draws++;
         }
     }

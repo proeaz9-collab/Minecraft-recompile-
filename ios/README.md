@@ -214,6 +214,18 @@ original PSL1GHT-linked probe presents six frames and changes only one
 source texel between its last two flips. Earlier hosted screenshots do not
 establish this new path ran on iOS.
 
+Textured local draws can optionally set the full NV4097 alpha-test state
+before the draw: enable (0x304), comparison (0x308), and unsigned 8-bit
+reference (0x30c). Compare the sampled texel's alpha before writing a pixel.
+A rejected sample leaves the target unchanged; accepted samples copy their
+original ARGB bytes. Commands without explicit alpha state retain the older
+opaque-texture contract. This is a cutout, not alpha blending, shader
+execution or persistent hardware state across draws. The original
+`examples/psl1ght_alpha_guest.c` draws all eight comparisons and disabled
+state through the public GCM scanout. The host probe checks all nine
+16×9 frames and rejects an out-of-range reference before scanout.
+See [PSL1GHT's alpha command writers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+
 ### Original controller marker on Simulator
 
 Run examples/test_psl1ght.sh on Linux with HB_MARKER_OUTPUT set to an
