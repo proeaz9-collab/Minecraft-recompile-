@@ -255,3 +255,58 @@ On macOS with Xcode, build the dedicated Simulator app:
 
 The diagnostic guest should report 42 and its color clear after the
 SPU sends transformed data back. This path is not a public SPU API.
+
+### Public SPU DMA texture: three iOS frames ready to test
+
+This is the original two-ELF fixture, not the older private SPU job demo.
+Start with the verified original PPC64 `spu_texture.elf` and SPU
+`texture_worker.elf` from `examples/test_psl1ght.sh` with
+`HB_SPU_TEXTURE_OUTPUT` set to an existing output directory. The dedicated
+profile pins their SHA-256 and exact lengths to the native/ARM64 Linux
+baseline. A build made with a different toolchain may produce different
+bytes; the profile intentionally refuses those rather than assuming that
+they match. Use the baseline fixture with both original files together.
+
+On Linux or macOS, with a C compiler, Python 3 and Pillow:
+
+    HB_SPU_TEXTURE_INPUT_DIR=/absolute/path/to/fixture \
+      bash ios/test-spu-texture-preparation.sh build/spu-texture-local
+
+This runs the actual preparation entry point, its generated C, the shipped
+mounted palette/worker, and the exact scanout-to-BGRA function. The PPM/BGRA
+contain original guest output. The files called `artificial-canvas-*.png` are
+only test inputs for the screenshot validator, not Apple screenshots.
+
+On Apple-silicon macOS with Xcode, an installed iPhone Simulator and
+Python 3 with Pillow:
+
+    HB_SPU_TEXTURE_INPUT_DIR=/absolute/path/to/fixture \
+      bash ios/test-spu-texture-simulator.sh build/spu-texture-simulator
+
+Optional `HB_SIMULATOR_UDID` selects an existing iPhone simulator;
+`HB_SPU_TEXTURE_RENDERER=UIKit` explicitly tests the separate software
+presentation path. Metal is the default and it must not silently pass as
+UIKit. The test waits on three frames from one app process (initial, DMA
+pass 1, DMA pass 2) and checks 576 screenshot positions per frame. It verifies
+the third flip before allowing the fourth step, which must exit with 42.
+No prepared frame bitmaps are installed in the app. Its PPU is translated
+ahead of time, and the packaged original worker executes in the bounded
+SPU runtime. The Metal path presents software GCM scanout; it does not
+claim native RSX hardware behavior.
+
+For a device build, use `HB_TARGET=device` and the same
+`HB_SPU_TEXTURE_INPUT_DIR` with `bash ios/build-ipa.sh <output>`. The result
+is deliberately unsigned and needs valid Apple signing/provisioning to
+install on an authorized device. Frame 1 appears on launch; two framebuffer
+taps advance to frames 2 and 3; one more tap checks guest completion.
+The Apple build, Metal presentation and physical-device signing/install
+have **not** been verified by the Linux check.
+
+A retail Minecraft frame would first need authorized, readable game code
+(source or a directly usable unprotected executable) and any authorized
+data it actually requires. No protected archive was inspected, so its
+contents and the title's exact dependencies are not known. Current PPU
+imports/instructions, serial SPU groups/DMA and the small GCM/RSX subset are
+not a complete game runtime. Only a lawful input trace could identify the
+missing title-specific operations. A real Apple target is independently
+required to validate iOS presentation.

@@ -19,6 +19,20 @@ bind_sysfs="${HB_BIND_SYSFS:-0}"
 bind_homebrew="${HB_BIND_HOMEBREW:-0}"
 spu_demo="${HB_SPU_DEMO:-0}"
 spu_prepare="${HB_SPU_PREPARE_ONLY:-0}"
+texture_source="${HB_SPU_TEXTURE_INPUT_DIR:-}"
+texture_prepare="${HB_SPU_TEXTURE_PREPARE_ONLY:-0}"
+if [[ "$texture_prepare" == 1 && -z "$texture_source" ]];then
+    echo 'HB_SPU_TEXTURE_PREPARE_ONLY requires HB_SPU_TEXTURE_INPUT_DIR' >&2;exit 2
+fi
+if [[ -n "$texture_source" ]];then
+    if [[ -n "${HB_ELF:-}${HB_OPD32_ROOTS:-}" || "$spu_demo" == 1 ||
+          "${HB_SCENE_DEMO:-0}" == 1 || "${HB_MARKER_DEMO:-0}" == 1 ||
+          "${HB_STATIC_TLS:-0}" == 1 || "$bind_sysfs" == 1 ]];then
+        echo 'SPU texture profile is restricted to its two original fixture ELFs.' >&2;exit 2
+    fi
+    elf="$tmp/spu_texture.elf"; entry_format=opd32; bind_homebrew=1
+    python3 -B ios/spu_texture_assets.py prepare "$texture_source" "$tmp" "$app"
+fi
 if [[ "$spu_prepare" == 1 && "$spu_demo" != 1 ]];then
     echo 'HB_SPU_PREPARE_ONLY requires HB_SPU_DEMO=1' >&2;exit 2
 fi
@@ -42,7 +56,7 @@ if [[ "$marker_demo" == 1 ]];then
     entry_format=opd32;bind_homebrew=1
     python3 -B ios/marker_assets.py "$elf" "$app"
 fi
-if [[ -z "${HB_ELF:-}" && "$spu_demo" != 1 ]]; then
+if [[ -z "${HB_ELF:-}$texture_source" && "$spu_demo" != 1 ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
@@ -58,6 +72,13 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$texture_prepare" == 1 ]];then
+    mkdir "$out/spu-texture-prepared"
+    install -m 644 "$tmp/guest.c" "$elf" "$app/texture.argb" "$app/texture_worker.elf" \
+        "$app/spu-texture-manifest.json" "$out/spu-texture-prepared"
+    printf '%s\n' 'Prepared SPU texture inputs and translated C only: no Apple binary or IPA.'
+    exit 0
+fi
 if [[ "$spu_prepare" == 1 ]];then
     mkdir "$out/spu-prepared"
     install -m 644 "$tmp/guest.c" "$elf" "$tmp/spu.elf" "$out/spu-prepared"
@@ -81,6 +102,7 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c "$tmp/guest.c" -o "$tmp/guest.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/ppu.c -o "$tmp/ppu.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HostSurface.c -o "$tmp/surface.o"
+"$cc" "${args[@]}" -std=c11 -c ios/SPUTextureHost.c -o "$tmp/texture-host.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXClear.c -o "$tmp/rsx.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/lv2.c -o "$tmp/lv2.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/rofs.c -o "$tmp/fs.o"
@@ -103,7 +125,7 @@ fi
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/spu.o" "$tmp/spu_elf.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
+"$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/spu.o" "$tmp/spu_elf.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/texture-host.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
@@ -111,7 +133,9 @@ if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     xcrun --sdk "$platform" metallib "$tmp/scene.air" -o "$app/RSXScene.metallib"
 fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
-if [[ "$marker_demo" == 1 ]];then
+if [[ -n "$texture_source" ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.sputexture "$app/Info.plist"
+elif [[ "$marker_demo" == 1 ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.marker "$app/Info.plist"
 elif [[ "$spu_demo" == 1 ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.spu "$app/Info.plist"

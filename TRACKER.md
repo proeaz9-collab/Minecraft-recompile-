@@ -695,3 +695,16 @@ tests also passed. Use examples/test_psl1ght.sh and optional
 HB_SPU_TEXTURE_OUTPUT / HB_SPU_TEXTURE_FRAMES. This is genuine original
 guest output through the Linux software-renderer bridge, not a Metal or
 iPhone screenshot and not Minecraft.
+
+47. **Local handoff for three SPU texture frames on iOS.**
+`HB_SPU_TEXTURE_INPUT_DIR` adds a dedicated bundle for the original
+two-ELF fixture from #46. Preparation checks the known original file sizes
+and digests, statically translates the PPU guest, and bundles only its
+four-color palette and SPU worker. The same bounded mount and frame-step
+functions are used by the C probe and Apple host. The iOS simulator
+runner expects three screenshots from one live app PID, with color
+changes over exactly 32 guest texels per pass, and a fourth guest step
+returning 42. It refuses to run on Linux. The independent local verifier
+reads real PPM/BGRA outputs and additionally checks genuine guest output
+on artificial phone canvases (not Simulator screenshots). See ios/README.md
+for exact entry points and remaining Apple/device requirements.

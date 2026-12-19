@@ -6,6 +6,7 @@
 #include <TargetConditionals.h>
 #include "HostSurface.h"
 #include "GuestBridge.h"
+#include "SPUTextureHost.h"
 #include "HomebrewMenu.h"
 #include <math.h>
 
@@ -25,6 +26,8 @@
 
 @interface HomebrewScreen : UIViewController <MTKViewDelegate>
 - (void)runGuestInput:(uint32_t)input;
+- (void)startSpuTextureIfPresent;
+- (void)advanceSpuTexture;
 #if TARGET_OS_SIMULATOR
 - (void)advanceMarkerProbe;
 #endif
@@ -37,6 +40,7 @@
     uint64_t _sequenceLeft;
     unsigned _firstDisplayID; BOOL _isScanoutProbe,_advanceScanout,_isMarkerProbe;
     unsigned _markerStep; NSTimer *_markerTimer;
+    BOOL _spuTextureProbe; NSTimer *_spuTextureTimer;
 #endif
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _scenePipeline;
@@ -51,7 +55,8 @@
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
     HBGuestMachine _machine;
-    NSData *_bundleMesh,*_bundleMarker;
+    NSData *_bundleMesh,*_bundleMarker,*_texturePalette,*_textureWorker;
+    BOOL _spuTextureDemo,_spuTextureFailed; unsigned _spuTextureStep;
     CFTimeInterval _last;
 }
 
@@ -88,6 +93,21 @@
             _status.text=@"Invalid original marker palette";return;
         }
     }
+    NSURL *textureProfile=[NSBundle.mainBundle URLForResource:@"spu-texture-manifest" withExtension:@"json"];
+    if (textureProfile) {
+        NSURL *paletteURL=[NSBundle.mainBundle URLForResource:@"texture" withExtension:@"argb"];
+        NSURL *workerURL=[NSBundle.mainBundle URLForResource:@"texture_worker" withExtension:@"elf"];
+        _texturePalette=paletteURL ? [NSData dataWithContentsOfURL:paletteURL] : nil;
+        _textureWorker=workerURL ? [NSData dataWithContentsOfURL:workerURL] : nil;
+        if (!hb_spu_texture_mount(&_machine,_texturePalette.bytes,_texturePalette.length,
+                                  _textureWorker.bytes,_textureWorker.length)) {
+            _status.text=@"Invalid original SPU texture assets";return;
+        }
+        _spuTextureDemo=YES;
+#if TARGET_OS_SIMULATOR
+        _spuTextureProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-spu-texture-test"];
+#endif
+    }
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
 #if TARGET_OS_SIMULATOR
@@ -101,6 +121,7 @@
         [_softwareCanvas addGestureRecognizer:tap];
         [self.view addSubview:_softwareCanvas];
         [self refreshSoftwareCanvas];
+        [self startSpuTextureIfPresent];
         [self activateSimulatorProbeIfRequested];
         return;
     }
@@ -146,6 +167,7 @@
     NSNotificationCenter *n=NSNotificationCenter.defaultCenter;
     [n addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     [n addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [self startSpuTextureIfPresent];
 #if TARGET_OS_SIMULATOR
     [self activateSimulatorProbeIfRequested];
 #endif
@@ -163,6 +185,63 @@
     _canvas.frame=area;
 #if TARGET_OS_SIMULATOR
     _softwareCanvas.frame=area;
+#endif
+}
+
+- (void)startSpuTextureIfPresent {
+    if (!_spuTextureDemo) return;
+    [self advanceSpuTexture];
+#if TARGET_OS_SIMULATOR
+    if (_spuTextureProbe && !_spuTextureFailed) {
+        __weak HomebrewScreen *weakSelf=self;
+        _spuTextureTimer=[NSTimer scheduledTimerWithTimeInterval:.05 repeats:YES block:^(NSTimer *timer){
+            HomebrewScreen *screen=weakSelf;
+            if (!screen) { [timer invalidate];return; }
+            [screen advanceSpuTexture];
+        }];
+    }
+#endif
+}
+
+- (void)advanceSpuTexture {
+    if (!_spuTextureDemo || _spuTextureFailed || _spuTextureStep>HB_SPU_TEXTURE_STEPS) return;
+    const unsigned step=_spuTextureStep+1;
+#if TARGET_OS_SIMULATOR
+    NSString *dir=NSTemporaryDirectory();
+    if (_spuTextureProbe && step>1 && ![NSFileManager.defaultManager fileExistsAtPath:
+                       [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-spu-texture-step-%u",step]]]) return;
+#endif
+    _scanout=(HBScanout){0};
+    const BOOL ok=hb_spu_texture_step(&_machine,step,&_result,&_scanout);
+    _spuTextureStep=step; _spuTextureFailed=!ok;
+    if (!ok) {
+        _scanout=(HBScanout){0};
+        _status.text=[NSString stringWithFormat:@"SPU TEXTURE · stopped at step %u",step];
+        _guide.text=@"The original guest did not produce its expected scanout.";
+    } else if (step>HB_SPU_TEXTURE_STEPS) {
+        _status.text=@"SPU TEXTURE · guest exit 42";
+        _guide.text=@"Original homebrew sequence completed.";
+    } else {
+        _status.text=[NSString stringWithFormat:@"SPU TEXTURE · frame %u of %u",step,(unsigned)HB_SPU_TEXTURE_STEPS];
+        _guide.text=step<HB_SPU_TEXTURE_STEPS ? @"Tap the framebuffer for the next SPU update."
+                                             : @"Tap the framebuffer to verify guest completion.";
+    }
+#if TARGET_OS_SIMULATOR
+    [self refreshSoftwareCanvas];
+    if (_spuTextureProbe) {
+        NSDictionary *proof=@{
+            @"environment":@"iOS Simulator",@"renderer":(_softwareCanvas ? @"UIKit" : @"Metal"),
+            @"app_pid":@(NSProcessInfo.processInfo.processIdentifier),@"step":@(step),
+            @"ok":@((BOOL)ok),@"result":@(_result),@"failure":@(_machine.failure),
+            @"guest_open":@((BOOL)(_machine.guest.opened!=0)),@"scanout_valid":@((BOOL)_scanout.valid),
+            @"id":@(_scanout.id),@"flips":@(_machine.queue.flips),@"drains":@(_machine.queue.drains),
+            @"texture_draws":@(_machine.queue.texture_draws),@"texture_samples":@(_machine.queue.texture_samples),
+            @"palette_bytes":@(_texturePalette.length),@"worker_bytes":@(_textureWorker.length)
+        };
+        NSData *json=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
+        [json writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-spu-texture-proof-%u.json",step]] atomically:YES];
+        if (!ok || step>HB_SPU_TEXTURE_STEPS) [_spuTextureTimer invalidate];
+    }
 #endif
 }
 
@@ -251,10 +330,18 @@
 }
 #endif
 - (void)touch:(CGPoint)pt began:(BOOL)began {
+    if (_spuTextureDemo) {
+#if TARGET_OS_SIMULATOR
+        if (_spuTextureProbe) return;
+#endif
+        if (began) [self advanceSpuTexture];
+        return;
+    }
     hb_touch(&_pointer,(float)pt.x,(float)pt.y);
     [self runGuestActivated:began];
 }
 - (void)runGuestActivated:(BOOL)activated {
+    if (_spuTextureDemo) return;
 #if TARGET_OS_SIMULATOR
     /* Hold the actual current guest buffer until its numbered marker exists.
      * Each marker advances at most one public flip in this process. */
@@ -292,7 +379,7 @@
 }
 - (void)dealloc {
 #if TARGET_OS_SIMULATOR
-    [_markerTimer invalidate];
+    [_markerTimer invalidate]; [_spuTextureTimer invalidate];
 #endif
     hb_machine_reset(&_machine);
 }
