@@ -1,0 +1,86 @@
+#include "rofs.h"
+#include <string.h>
+
+#define E_ARG   UINT32_C(0x80010002)
+#define E_NOENT UINT32_C(0x80010006)
+#define E_FAULT UINT32_C(0x8001000d)
+#define E_ROFS  UINT32_C(0x80010026)
+#define E_BADFD UINT32_C(0x8001002a)
+#define E_MFILE UINT32_C(0x8001002c)
+#define E_LONG  UINT32_C(0x80010034)
+#define PATH_CAP 128
+
+static int asset_name(const char *name) {
+    if(!name || strncmp(name,"/app_home/",10)) return 0;
+    const char *part=name+10;
+    if(!*part || !strcmp(part,".") || !strcmp(part,"..")) return 0;
+    for(size_t i=0;part[i];i++) {
+        unsigned char c=(unsigned char)part[i];
+        if(i>=PATH_CAP-11 || !((c>='A'&&c<='Z')||(c>='a'&&c<='z')||
+            (c>='0'&&c<='9')||c=='_'||c=='-'||c=='.')) return 0;
+    }
+    return 1;
+}
+int cell_fs_mount(CellFs *fs,const char *name,const void *bytes,size_t length) {
+    if(!fs || !asset_name(name) || length>CELL_FS_FILE_MAX || (!bytes && length) ||
+       fs->count>=CELL_FS_ASSETS) return 0;
+    for(unsigned i=0;i<fs->count;i++) if(!strcmp(name,fs->assets[i].name))return 0;
+    fs->assets[fs->count++]=(CellAsset){name,bytes,length};
+    return 1;
+}
+void cell_fs_close_all(CellFs *fs) {
+    if(fs) memset(fs->fd,0,sizeof fs->fd);
+}
+
+static uint32_t open_file(PpuState *s,CellFs *fs) {
+    char path[PATH_CAP];
+    if(!s->r[3] || s->r[3]>UINT32_MAX || !s->r[5] || !ppu_writable(s,s->r[5],4))return E_FAULT;
+    if(s->r[4])return E_ROFS; /* only O_RDONLY (0) */
+    if(s->r[7] || s->r[8])return E_ARG;
+    for(size_t i=0;;i++) {
+        uint64_t ch;
+        if(i==sizeof path)return E_LONG;
+        if(ppu_read(s,s->r[3]+i,1,&ch))return E_FAULT;
+        path[i]=(char)ch;
+        if(!ch)break;
+    }
+    /* Exact names only: guest input is never passed to a host path function. */
+    for(unsigned a=0;fs && a<fs->count;a++) if(!strcmp(path,fs->assets[a].name)) {
+        for(unsigned k=0;k<CELL_FS_FDS;k++) if(!fs->fd[k].asset) {
+            if(ppu_write(s,s->r[5],4,3+k))return E_FAULT;
+            fs->fd[k].asset=a+1; fs->fd[k].offset=0;
+            return 0;
+        }
+        return E_MFILE;
+    }
+    return E_NOENT;
+}
+uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
+    if(s->r[11]==801)return open_file(s,fs);
+    if(s->r[11]!=802 && s->r[11]!=804)return E_ARG;
+    uint64_t fd=s->r[3],buf=s->r[4],want=s->r[5],count_out=s->r[6];
+    int good=fs && fd>=3 && fd<3+CELL_FS_FDS && fs->fd[fd-3].asset;
+    if(s->r[11]==804) {
+        if(!good)return E_BADFD;
+        fs->fd[fd-3].asset=0;
+        return 0;
+    }
+    if(!count_out || !ppu_writable(s,count_out,8))return E_FAULT;
+    if(!good || !buf || buf>UINT32_MAX) {
+        (void)ppu_write(s,count_out,8,0);
+        return good ? E_FAULT : E_BADFD;
+    }
+    size_t k=(size_t)(fd-3);
+    const CellAsset *a=&fs->assets[fs->fd[k].asset-1];
+    size_t left=a->length-fs->fd[k].offset;
+    size_t n=left<65536 ? left : 65536; /* bounded single call; short read is allowed */
+    if(want<n)n=(size_t)want;
+    if(n && ((buf<count_out+8 && count_out<buf+n) ||
+             ppu_store_bytes(s,buf,a->bytes+fs->fd[k].offset,n)!=PPU_OK)) {
+        (void)ppu_write(s,count_out,8,0);
+        return E_FAULT;
+    }
+    (void)ppu_write(s,count_out,8,n);
+    fs->fd[k].offset+=n;
+    return 0;
+}

@@ -1,12 +1,41 @@
 #include "GuestBridge.h"
 #include "RSXScene.h"
 #include <assert.h>
+#ifdef EXPECT_ASSETS
+#include <stdio.h>
+int main(int argc,char **argv) {
+#else
 int main(void) {
+#endif
     HBGuestEffects first={0};
     uint64_t result=1234;
 #ifdef EXPECT_SCENE_FAULT
     assert(hb_guest_tick(10000,0,&result,&first)==PPU_SYSCALL);
     assert(result==1234 && !first.has_clear && !first.has_scene);
+#elif defined(EXPECT_ASSETS)
+    assert(argc==2);
+    FILE *f=fopen(argv[1],"rb"); assert(f);
+    uint8_t bytes[8192];
+    size_t n=fread(bytes,1,sizeof bytes,f); assert(feof(f) && n>64 && fclose(f)==0);
+    HBGuestMachine m={0};
+    /* Exactly the same ELF must not render without mounted bytes. */
+    assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_OK);
+    assert((uint32_t)result==UINT32_C(0x80010006) && !first.has_scene);
+    assert(cell_fs_mount(&m.files,"/app_home/cell-valley.mesh",bytes,n-1));
+    assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_OK && !first.has_scene);
+    hb_machine_reset(&m);
+    m=(HBGuestMachine){0};
+    assert(cell_fs_mount(&m.files,"/app_home/cell-valley.mesh",bytes,n));
+    assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_OK && result==1 && first.has_scene);
+    uint32_t original=first.scene.v[0].argb;
+    assert(original==0xfff9cd83);
+    hb_machine_reset(&m); m=(HBGuestMachine){0};
+    /* Change the first asset vertex color (not guest code). New scene must track it. */
+    bytes[16]=0xff; bytes[17]=0x01; bytes[18]=0x02; bytes[19]=0x03;
+    assert(cell_fs_mount(&m.files,"/app_home/cell-valley.mesh",bytes,n));
+    assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_OK && first.has_scene);
+    assert(first.scene.v[0].argb==0xff010203 && result==1);
+    hb_machine_reset(&m);
 #elif defined(EXPECT_STREAM)
     HBGuestMachine a={0}, b={0}; HBGuestEffects right={0}, other={0};
     assert(hb_machine_frame(&a,10000,hb_guest_input(0,0,false),&result,&first)==PPU_OK);

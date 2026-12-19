@@ -1,5 +1,6 @@
 #include "ppu_lv2.h"
 #include "lv2.h"
+#include "rofs.h"
 #include <stdlib.h>
 
 /* Independent, bounded default-container profile. Guest ELFs can already
@@ -67,8 +68,8 @@ static uint32_t release(PpuState *s,uint64_t addr) {
 
 int ppu_lv2_dispatch(PpuState *s, void *context) {
     uint32_t err;
-    (void)context;
     switch(s->r[11]) {
+        case 801: case 802: case 804: err=cell_fs_call(s,context); break;
         case 348: err=allocate(s,s->r[3],s->r[4],s->r[5]); break;
         case 349: err=release(s,s->r[3]); break;
         case 352: {

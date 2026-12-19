@@ -6,6 +6,7 @@
 enum { HB_FIFO_MAX = 32 };
 typedef struct {
     uint32_t input;
+    CellFs *files;
     HBGuestEffects pending;
 } HBTick;
 
@@ -67,7 +68,7 @@ static int bridge_dispatch(PpuState *s, void *context) {
             return PPU_OK;
         }
         default:
-            return ppu_lv2_dispatch(s,NULL);
+            return ppu_lv2_dispatch(s,tick->files);
     }
 }
 
@@ -78,17 +79,17 @@ int hb_machine_frame(HBGuestMachine *m,uint64_t budget,uint32_t input,uint64_t *
         int opened=ppu_session_open(&m->guest);
         if(opened) { m->failure=opened; return opened; }
     }
-    HBTick tick={.input=input&UINT32_C(0x0100ffff)};
+    HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files};
     uint64_t value;
     int rc=ppu_session_step(&m->guest,budget,&value,bridge_dispatch,&tick);
-    if(rc!=PPU_YIELD) ppu_session_close(&m->guest);
+    if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); }
     if(rc!=PPU_OK && rc!=PPU_YIELD) { m->failure=rc; return rc; }
     if(result) *result=value;
     if(effects) *effects=tick.pending;
     return PPU_OK;
 }
 void hb_machine_reset(HBGuestMachine *m) {
-    if(m) { ppu_session_close(&m->guest); m->failure=0; }
+    if(m) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->failure=0; }
 }
 int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects) {
     HBGuestMachine machine={0};

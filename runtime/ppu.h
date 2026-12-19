@@ -12,6 +12,7 @@ typedef struct {
 int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t *data,size_t n);
 void ppu_drop(PpuState *s);
 int ppu_read(PpuState *s,uint64_t address,unsigned width,uint64_t *value);
+int ppu_store_bytes(PpuState *s,uint64_t address,const void *src,size_t n);
 int ppu_writable(PpuState *s,uint64_t address,unsigned width);
 int ppu_write(PpuState *s,uint64_t address,unsigned width,uint64_t value);
 /* Cooperative, single-PPE reservation profile; not a multithreaded mutex. */

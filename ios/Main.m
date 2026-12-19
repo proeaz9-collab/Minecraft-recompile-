@@ -42,6 +42,7 @@
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
     HBGuestMachine _machine;
+    NSData *_bundleMesh;
     CFTimeInterval _last;
 }
 
@@ -57,6 +58,11 @@
     _guide.font=[UIFont systemFontOfSize:14];
     _pointer=(HBPointer){.5f,.5f,false}; _clearARGB=0xff142035u;
     _guide.text=@"Tap a row, or move the gamepad stick and press A.";
+    NSURL *meshURL=[NSBundle.mainBundle URLForResource:@"cell-valley" withExtension:@"mesh"];
+    if(meshURL) {
+        _bundleMesh=[NSData dataWithContentsOfURL:meshURL];
+        if(_bundleMesh) cell_fs_mount(&_machine.files,"/app_home/cell-valley.mesh",_bundleMesh.bytes,_bundleMesh.length);
+    }
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
 #if TARGET_OS_SIMULATOR

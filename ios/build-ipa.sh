@@ -15,7 +15,7 @@ if [[ -n "${HB_BUILD_INFO:-}" ]]; then
 fi
 elf="${HB_ELF:-$tmp/demo.elf}"
 if [[ -z "${HB_ELF:-}" ]]; then
-  if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then python3 -B ios/make_scene_demo.py "$elf" --streaming
+  if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then python3 -B ios/make_scene_demo.py "$elf" --streaming --asset "$app/cell-valley.mesh"
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
 python3 tools/ppu_aot.py "$elf" -o "$tmp/guest.c"
@@ -32,12 +32,13 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c ios/HostSurface.c -o "$tmp/surface.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXClear.c -o "$tmp/rsx.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/lv2.c -o "$tmp/lv2.o"
+"$cc" "${args[@]}" -std=c11 -c runtime/cell/rofs.c -o "$tmp/fs.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_lv2.c -o "$tmp/dispatch.o"
 "$cc" "${args[@]}" -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
+"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then

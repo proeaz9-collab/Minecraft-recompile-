@@ -33,7 +33,7 @@ Channels 12 and 22 read/write the tag mask. Channel 23 accepts immediate (0), an
 This profile omits asynchronous queue timing, lists, zero-byte commands, command classes, barriers/fences, reservation atomics, MMIO, interrupts and real processor scheduling. It is not wired into a guest thread manager. Tests cover SPU-issued bidirectional transfers, 64-bit EA forwarding, PPU permission rejection without partial changes, alignment, range/overflow, tag mask/count/one-shot behavior and detached memory. Reference: [IBM Cell programming guide, storage domains](https://arcm.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/accessibility/sdkpt/cbet_2stor_domn.html).
 
 ## LV2 query profile
-`cell_lv2_call(syscall_no, gpr)` accepts synthetic single-process homebrew queries: getpid (1, returns virtual PID 1), getppid (18, no parent), and timebase frequency (147, 79,800,000 ticks/sec). Returns 0 when handled, storing the result in guest r3; unknown syscall numbers return 1 to the host without modifying any register. The PPU AOT host can pass `ppu_lv2_dispatch` (see `ppu_lv2.h`) as its syscall callback; it reads the ID from guest r11 and reports `PPU_SYSCALL` on unknown calls. There is no live clock/process scheduler, filesystem, PRX resolver, or retail sysmodule implementation.
+`cell_lv2_call(syscall_no, gpr)` accepts synthetic single-process homebrew queries: getpid (1, returns virtual PID 1), getppid (18, no parent), and timebase frequency (147, 79,800,000 ticks/sec). Returns 0 when handled, storing the result in guest r3; unknown syscall numbers return 1 to the host without modifying any register. The PPU AOT host can pass `ppu_lv2_dispatch` (see `ppu_lv2.h`) as its syscall callback; it reads the ID from guest r11 and reports `PPU_SYSCALL` on unknown calls. There is no live clock/process scheduler, host filesystem, PRX resolver, or retail sysmodule implementation.
 
 Architecture references: [IBM SPU ISA](https://arcb.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf), [GNU assembler opcode identifiers](https://gnu.googlesource.com/binutils-gdb/+/refs/heads/master/include/opcode/spu-insns.h), and [LV2 syscall numbering](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/lv2/lv2.cpp). Fixtures and implementation are original.
 
@@ -58,3 +58,18 @@ are not implemented. This is not a full PS3 memory layout.
 ABI references: [PSL1GHT memory wrappers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/memory.h),
 [RPCS3 syscall table](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/lv2/lv2.cpp)
 and [public guest error codes](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/ErrorCodes.h).
+
+### Stock-numbered read-only asset calls
+
+A host may mount up to 16 immutable byte buffers, each at most 1 MiB, under
+exact, flat `/app_home/name` entries. Hosts must retain names and bytes.
+The PPU dispatcher accepts an optional `CellFs *` as its context. Calls
+801/802/804 implement the basic read-only open/read/close signatures visible
+in the [PSL1GHT file wrappers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
+There are eight independent open handles per guest machine. Reads return a
+64-bit big-endian count, including zero at EOF; a call copies at most 64 KiB.
+A transfer must fit a single writable guest region and must not overlap its
+count pointer. A rejected transfer does not advance the cursor. Open supports
+only flag zero and no auxiliary arguments. Writes, directories, mounting a
+device, and resolution to host paths are not implemented. Closing/resetting a
+session drops handles but preserves its host-provided mount definitions.

@@ -125,3 +125,9 @@ preserves the next PC; `PPU_YIELD` consumes the yielding syscall exactly once.
 End with `ppu_session_close`. Never copy a live session or step it concurrently.
 `bash ios/test-scene.sh` also runs two isolated sessions and checks camera
 motion, heap counters, a latched budget fault and a deliberate reset.
+
+The scene build emits its original `cell-valley.mesh` as an app bundle
+resource. Startup mounts those immutable bytes at `/app_home/cell-valley.mesh`
+before running the PPU. The streaming ELF uses ordinary file syscalls to bring
+its geometry into the guest heap; there is no embedded backup mesh in this
+ELF. The host never looks up an on-device path supplied by a guest.

@@ -1,0 +1,62 @@
+#include "rofs.h"
+#include "ppu_lv2.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static uint32_t invoke(PpuState *p,CellFs *fs,uint64_t n,uint64_t a,uint64_t b,uint64_t c,uint64_t d) {
+    p->r[11]=n;p->r[3]=a;p->r[4]=b;p->r[5]=c;p->r[6]=d;p->r[7]=p->r[8]=0;
+    assert(ppu_lv2_dispatch(p,fs)==PPU_OK);
+    assert(!p->r[3] || (p->r[3]>>32)==UINT32_MAX);
+    return (uint32_t)p->r[3];
+}
+static uint64_t load(PpuState *p,uint32_t a,unsigned n) {
+    uint64_t v=0; assert(ppu_read(p,a,n,&v)==PPU_OK);return v;
+}
+int main(void) {
+    CellFs fs={0}; PpuState p={0};
+    static uint8_t asset[65540];
+    for(size_t i=0;i<sizeof asset;i++)asset[i]=(uint8_t)(0x5a+i);
+    const char path[]="/app_home/demo.dat";
+    assert(!cell_fs_mount(&fs,"/app_home/../escape",asset,4));
+    assert(!cell_fs_mount(&fs,"/app_home/..",asset,4));
+    assert(!cell_fs_mount(&fs,"/outside",asset,4));
+    assert(cell_fs_mount(&fs,path,asset,sizeof asset));
+    assert(!cell_fs_mount(&fs,path,asset,4));
+    assert(ppu_map(&p,0x2000,256,PPU_R|PPU_W,(const uint8_t*)path,sizeof path)==0);
+    assert(ppu_map(&p,0x8000,65536,PPU_R|PPU_W,NULL,0)==0);
+    assert(ppu_map(&p,0x20000,8,PPU_R,NULL,0)==0);
+    const uint32_t slot=0x2040,nr=0x2048,buf=0x8000;
+    const uint32_t no=0x80010006,ro=0x80010026,bad=0x8001002a,fault=0x8001000d;
+    assert(invoke(&p,&fs,801,0x2000,2,slot,0)==ro);
+    assert(invoke(&p,&fs,801,0x2000,0,0x20000,0)==fault);
+    assert(invoke(&p,NULL,801,0x2000,0,slot,0)==no);
+    assert(invoke(&p,&fs,801,0x2000,0,slot,0)==0);
+    uint64_t one=load(&p,slot,4);
+    assert(invoke(&p,&fs,801,0x2000,0,slot,0)==0);
+    uint64_t two=load(&p,slot,4);
+    assert(one!=two);
+    assert(invoke(&p,&fs,802,one,buf,2,nr)==0);
+    assert(load(&p,nr,8)==2 && load(&p,buf,2)==0x5a5b);
+    assert(invoke(&p,&fs,802,one,0x20000,8,nr)==fault && load(&p,nr,8)==0);
+    assert(invoke(&p,&fs,802,one,buf,8,0x20000)==fault);
+    /* Valid first two bytes, invalid rest: no partial write or offset advance. */
+    assert(ppu_write(&p,0x17ffe,2,0xface)==0);
+    assert(invoke(&p,&fs,802,one,0x17ffe,4,nr)==fault && load(&p,0x17ffe,2)==0xface);
+    assert(invoke(&p,&fs,802,one,buf,2,nr)==0 && load(&p,buf,2)==0x5c5d);
+    assert(ppu_load_reserve(&p,buf,4,&p.r[31])==0 && p.reservation_width==4);
+    assert(invoke(&p,&fs,802,two,buf,UINT64_MAX,nr)==0 && load(&p,nr,8)==65536);
+    assert(load(&p,buf,2)==0x5a5b && !p.reservation_width);
+    assert(invoke(&p,&fs,802,two,buf,8,nr)==0 && load(&p,nr,8)==4);
+    assert(invoke(&p,&fs,802,two,buf,8,nr)==0 && load(&p,nr,8)==0);
+    assert(invoke(&p,&fs,804,two,0,0,0)==0 && invoke(&p,&fs,804,two,0,0,0)==bad);
+    assert(invoke(&p,&fs,802,two,buf,1,nr)==bad && load(&p,nr,8)==0);
+    for(unsigned i=1;i<CELL_FS_FDS;i++)assert(invoke(&p,&fs,801,0x2000,0,slot,0)==0);
+    assert(invoke(&p,&fs,801,0x2000,0,slot,0)==0x8001002c);
+    cell_fs_close_all(&fs);
+    assert(invoke(&p,&fs,802,one,buf,1,nr)==bad);
+    const char escape[]="/app_home/../demo.dat";
+    assert(ppu_store_bytes(&p,0x2000,escape,sizeof escape)==0);
+    assert(invoke(&p,&fs,801,0x2000,0,slot,0)==no);
+    ppu_drop(&p);puts("read-only asset FS: independent descriptors, short reads, EOF, bounds and reset passed");
+}

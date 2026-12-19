@@ -9,7 +9,7 @@ trap 'rm -rf "$d"' EXIT
 python3 -B ios/make_bridge_demo.py "$d/menu.elf" --mode menu
 python3 -B tools/ppu_aot.py "$d/menu.elf" -o "$d/menu.c"
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I runtime -I runtime/cell -I ios \
-    runtime/ppu.c runtime/cell/lv2.c runtime/cell/ppu_lv2.c ios/RSXClear.c ios/RSXScene.c ios/GuestBridge.c \
+    runtime/ppu.c runtime/cell/lv2.c runtime/cell/ppu_lv2.c runtime/cell/rofs.c ios/RSXClear.c ios/RSXScene.c ios/GuestBridge.c \
     ios/HomebrewMenu.c ios/MenuCapture.c "$d/menu.c" -lm -o "$d/capture"
 "$d/capture" "$d/initial.ppm" "$d/run-probe.ppm" "$d/audio-probe.ppm"
 python3 -B - "$d" "$out" <<'PY'

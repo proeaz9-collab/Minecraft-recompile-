@@ -33,6 +33,18 @@ int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
   for(unsigned i=0;i<n;i++) v=(v<<8)|p[i];
   *out=v; return PPU_OK;
 }
+int ppu_store_bytes(PpuState *s,uint64_t address,const void *src,size_t n) {
+  if(!s || !src || !n || address>UINT32_MAX || n>UINT64_C(0x100000000)-address) return PPU_MEMORY;
+  for(unsigned i=0;i<s->count;i++) {
+    PpuRegion *r=&s->regions[i];
+    if((r->flags&PPU_W) && address>=r->base && address+n<=(uint64_t)r->base+r->size) {
+      ppu_invalidate_reservation(s,address,n);
+      memcpy(r->bytes+(size_t)(address-r->base),src,n);
+      return PPU_OK;
+    }
+  }
+  return PPU_MEMORY;
+}
 int ppu_writable(PpuState *s,uint64_t ea,unsigned n) {
   return locate(s,ea,n,PPU_W)!=NULL;
 }

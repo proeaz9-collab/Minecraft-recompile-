@@ -12,7 +12,7 @@ for mode in normal bad-length bad-address late-fault; do
     flags=()
     if [[ "$mode" != normal ]]; then flags+=(-DEXPECT_GUEST_FAULT); fi
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic ${flags[@]+"${flags[@]}"} \
-        -I runtime -I runtime/cell -I ios runtime/ppu.c runtime/cell/lv2.c runtime/cell/ppu_lv2.c \
+        -I runtime -I runtime/cell -I ios runtime/ppu.c runtime/cell/lv2.c runtime/cell/ppu_lv2.c runtime/cell/rofs.c \
         ios/RSXClear.c ios/RSXScene.c ios/GuestBridge.c ios/GuestBridgeTest.c "$d/guest.c" -lm -o "$d/guest-bridge-test"
     "$d/guest-bridge-test"
 done

@@ -68,11 +68,16 @@ def d(op,t,a,i):return op<<26|t<<21|a<<16|(i&65535)
 def x(t,a,b,xo):return 31<<26|t<<21|a<<16|b<<11|xo<<1
 def li(t,i):return d(14,t,0,i)
 
-def program(corrupt=False,streaming=False):
+def scene_asset(corrupt=False):
     vertices=mesh()
     packet=struct.pack(">II",0x48425343,len(vertices))
     packet+=b"".join(struct.pack(">III",vx,vy,c) for vx,vy,c in vertices)
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
+    return packet
+
+def program(corrupt=False,streaming=False,external=False):
+    vertices=mesh()
+    packet=scene_asset(corrupt)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
     sc=0x44000002
     body=[
@@ -82,16 +87,33 @@ def program(corrupt=False,streaming=False):
         d(11,0,3,0),0x4c820020, # bnelr
         d(32,8,1,64),d(15,10,0,2),
     ]
+    clear_off=len(packet)
+    source=10
+    data=packet+clear
+    if external:
+        # Only the path and clear command are linked into this ELF. Mesh bytes
+        # must arrive from the bundle through the guest read-only file ABI.
+        data=clear+b"/app_home/cell-valley.mesh\0"
+        clear_off=0
+        # Keep the immutable mesh at heap+0x6000; the draw buffer remains at heap+0.
+        # Open arguments occupy r3..r8, so recover the heap base after open.
+        check=[d(11,0,3,0),0x4c820020]
+        body += [d(14,3,10,len(clear)),li(4,0),d(14,5,1,72),li(6,0),li(7,0),li(8,0),
+                 li(11,801),sc,*check,d(32,8,1,64),d(14,14,8,0x6000),
+                 d(32,3,1,72),d(14,4,14,0),li(5,len(packet)),d(14,6,1,80),li(11,802),sc,*check,
+                 d(58,3,1,80),d(11,0,3,len(packet)),0x4c820020,
+                 d(32,3,1,72),li(11,804),sc,*check]
+        source=14
     frame_pc=len(body)
     body += [
         li(11,0x4840),sc, d(28,3,9,255),li(7,4),x(9,9,7,539),  # shift = input.x >> 4
-        d(14,12,8,0),d(14,5,10,0),
+        d(14,12,8,0),d(14,5,source,0),
         # Copy the original triangle packet to the new mapping as guest words.
         li(7,len(packet)//4),x(7,9,0,467),
         d(32,6,5,0),d(36,6,12,0),d(14,5,5,4),d(14,12,12,4),0x4200fff0,
         d(14,12,8,8),li(7,len(vertices)),x(7,9,0,467),
         d(32,6,12,0),x(6,6,9,266),d(36,6,12,0),d(14,12,12,12),0x4200fff0,
-        d(14,3,10,len(packet)),li(4,len(clear)),li(11,0x4841),sc, # valid GPU clear first
+        d(14,3,10,clear_off),li(4,len(clear)),li(11,0x4841),sc, # valid GPU clear first
         d(14,3,8,0),li(4,len(packet)),li(11,0x4844),sc,          # transactional draw
     ]
     if streaming:
@@ -102,11 +124,13 @@ def program(corrupt=False,streaming=False):
         body += [d(14,3,8,0),li(11,349),sc,d(11,0,3,0),0x4c820020,
                  li(3,len(vertices)//3),0x4e800020]
     assert len(vertices)<=240
-    return fixture(body,packet+clear)
+    return fixture(body,data)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("elf",type=Path)
     p.add_argument("--corrupt",action="store_true")
     p.add_argument("--streaming",action="store_true")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming))
+    p.add_argument("--asset",type=Path,help="emit separate bundled stock-FS mesh, never a fallback inside ELF")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset)))
+    if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))
