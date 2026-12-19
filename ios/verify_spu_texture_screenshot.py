@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from PIL import Image
 from verify_scene_screenshot import canvas, distance
+from spu_texture_assets import INPUTS, PALETTE, WORKER_ELF
 
 BG = (0x15, 0x22, 0x37)
 BASE = ((0x8A1E33, 0x298345), (0x24517E, 0x875D22))
@@ -42,7 +43,7 @@ def proof(row, step, pid, renderer):
         "guest_open": not done, "scanout_valid": not done, "id": 0 if done else 4,
         "flips": 0 if done else step, "drains": 0 if done else step + 1,
         "texture_draws": 0 if done else step, "texture_samples": 0 if done else step * 32,
-        "palette_bytes": 16, "worker_bytes": 320,
+        "palette_bytes": len(PALETTE), "worker_bytes": INPUTS[WORKER_ELF][0],
     }
     for key, want in expected_row.items():
         got = row.get(key)

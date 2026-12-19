@@ -113,11 +113,16 @@ if [[ -n "${HB_MARKER_OUTPUT:-}" ]];then cp marker.elf "$HB_MARKER_OUTPUT";fi
 "$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o spu_texture.o stubs.o gcm.o meta.o -o spu_texture.elf
 ./postlink spu_texture.elf
 python3 -B "$root/examples/make_spu_texture_fixture.py" texture_worker.elf
+python3 -B "$root/examples/make_spu_texture_fixture.py" texture_control.elf --no-retarget
 sha256sum spu_texture.elf texture_worker.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" spu_texture.elf --entry-format opd32 --bind-homebrew -o spu_texture.c
 sha256sum -c unchanged
 "${HB_SPU_TEXTURE_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
     spu_texture.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,HostSurface,SPUTextureHost}.c "$root/examples/psl1ght_spu_texture_probe.c" -lm -o spu_texture
-if [[ -n "${HB_SPU_TEXTURE_RUNNER:-}" ]];then "$HB_SPU_TEXTURE_RUNNER" ./spu_texture texture_worker.elf;else ./spu_texture texture_worker.elf;fi
+run_texture(){
+    if [[ -n "${HB_SPU_TEXTURE_RUNNER:-}" ]];then "$HB_SPU_TEXTURE_RUNNER" ./spu_texture "$@";else ./spu_texture "$@";fi
+}
+run_texture texture_worker.elf
+HB_SPU_TEXTURE_FRAMES="${HB_SPU_TEXTURE_CONTROL_FRAMES:-}" run_texture texture_control.elf --no-retarget
 if [[ -n "${HB_SPU_TEXTURE_OUTPUT:-}" ]];then cp spu_texture.elf texture_worker.elf "$HB_SPU_TEXTURE_OUTPUT/";fi

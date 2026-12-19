@@ -856,3 +856,14 @@ until commit. The compiled PPU fixture updates the second PUT descriptor
 while paused and checks rollback for a bad destination or an early STOP.
 The immediate PPU adapter still rejects PUT pauses. Parallel commands and
 hardware visibility are not modeled.
+
+60. **Local: a stalled PUT list changes the right half of a rendered texture.**
+The original public-GCM texture fixture now updates its first color before
+the stall, checks the stall event and incomplete tag, then enables the
+second color write before acknowledging the tag. The complete group
+transaction feeds a real 16×9 software-GCM scanout. Both columns change
+(32 pixels in each update); the no-edit control keeps the right column
+unchanged (16 pixels). Native Linux and ARM64/QEMU checks compare all three
+frames and the original ELFs byte for byte. The iOS preparation profile
+pins the replacement SPU worker and runs the same BGRA conversion locally;
+Apple execution and Minecraft remain untested.

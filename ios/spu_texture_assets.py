@@ -4,16 +4,16 @@ import hashlib
 import json
 from pathlib import Path
 
-PROFILE = "original-psl1ght-spu-dma-texture"
+PROFILE = "original-psl1ght-spu-list-stall-texture"
 PPU_ELF = "spu_texture.elf"
 WORKER_ELF = "texture_worker.elf"
 PALETTE_FILE = "texture.argb"
 MANIFEST = "spu-texture-manifest.json"
 PALETTE = bytes.fromhex("ff8a1e33 ff298345 ff24517e ff875d22")
-# Outputs verified on both Linux hosts at 5a1f1ac. Refuse unknown binaries.
+# The unchanged original PPU program and the list-stall worker. Verify both.
 INPUTS = {
     PPU_ELF: (135568, "090c72222879d986adde837ced220d4936b45c388744c239e0d05901ec31530e"),
-    WORKER_ELF: (320, "70d7693fea9915277ba9fc724401fa51438fe496e767d6734b852fb2ce350443"),
+    WORKER_ELF: (484, "2dffcd740ff41b61bf7782f91c0f53ce3fe5131a0f8e692912d8055f7c179f43"),
 }
 
 

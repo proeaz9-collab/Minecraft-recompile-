@@ -256,16 +256,23 @@ On macOS with Xcode, build the dedicated Simulator app:
 The diagnostic guest should report 42 and its color clear after the
 SPU sends transformed data back. This path is not a public SPU API.
 
-### Public SPU DMA texture: three iOS frames ready to test
+### Public SPU list-stall texture: three frames ready for the iOS profile
 
 This is the original two-ELF fixture, not the older private SPU job demo.
+An original worker starts a PUT list with its second color update skipped.
+At the stall it checks that the tag is still incomplete, enables the
+second update and acknowledges the tag. Both columns change only after the
+bounded LV2 DMA group commits. A Linux-only control skips the descriptor
+edit: its right column stays unchanged (16 changed pixels per pass instead
+of 32).
 Start with the verified original PPC64 `spu_texture.elf` and SPU
 `texture_worker.elf` from `examples/test_psl1ght.sh` with
 `HB_SPU_TEXTURE_OUTPUT` set to an existing output directory. The dedicated
 profile pins their SHA-256 and exact lengths to the native/ARM64 Linux
 baseline. A build made with a different toolchain may produce different
 bytes; the profile intentionally refuses those rather than assuming that
-they match. Use the baseline fixture with both original files together.
+they match. Use the current pair together; the previous nonstall worker and
+the no-retarget control are not valid profile inputs.
 
 On Linux or macOS, with a C compiler, Python 3 and Pillow:
 
