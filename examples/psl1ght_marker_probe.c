@@ -1,4 +1,5 @@
 #include "GuestBridge.h"
+#include "HostSurface.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +53,14 @@ static void frame(HBGuestMachine *m,const Step *s,unsigned step,uint32_t bg,uint
         const bool spot=x>=s->expect_x && x<s->expect_x+2 && y>=s->expect_y && y<s->expect_y+2;
         assert(effects.scanout.argb[y*16+x]==(spot?(s->pressed?down:idle):bg));
     }
+    uint8_t composed[HB_WIDTH*HB_HEIGHT*4];
+    assert(hb_scanout_bgra(effects.scanout.argb,16*9,composed,sizeof composed));
+    for(unsigned y=0;y<HB_HEIGHT;y++)for(unsigned x=0;x<HB_WIDTH;x++){
+        uint32_t expected=effects.scanout.argb[y/16*16+x/16];
+        size_t at=((size_t)y*HB_WIDTH+x)*4;
+        assert(composed[at]==(uint8_t)expected && composed[at+1]==(uint8_t)(expected>>8) &&
+               composed[at+2]==(uint8_t)(expected>>16) && composed[at+3]==(uint8_t)(expected>>24));
+    }
     uint64_t guard=0;
     assert(ppu_read(&m->guest.cpu,HB_LOCAL_BASE+4096+128*s->expect_y+64,4,&guard)==PPU_OK && guard==0xffb037df);
     if(dir && *dir)dump(dir,name,step+1,&effects.scanout);
@@ -81,7 +90,10 @@ int main(void){
     HBGuestMachine a={0},b={0};
     assert(cell_fs_mount(&a.files,"/app_home/marker.rgb",pal_a,sizeof pal_a));
     assert(cell_fs_mount(&b.files,"/app_home/marker.rgb",pal_b,sizeof pal_b));
-    for(unsigned j=0;j<6;j++){
+    for(unsigned j=0;j<HB_MARKER_STEPS;j++){
+        float x,y;bool pressed;
+        assert(hb_marker_probe_input(j,&x,&y,&pressed));
+        assert(x==path_a[j].x && y==path_a[j].y && pressed==path_a[j].pressed);
         frame(&a,&path_a[j],j,0xff162e42,0xff48e671,0xfffa439c,dir,'a');
         frame(&b,&path_b[j],j,0xff241351,0xfff7c4ad,0xff36d1d9,dir,'b');
     }

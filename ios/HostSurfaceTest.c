@@ -19,6 +19,22 @@ int main(void) {
     assert(!hb_frame(&p,42,image,sizeof(image)-2)); assert(hb_frame(&p,42,image,sizeof(image)-1));
     assert(image[sizeof(image)-2]==255 && image[sizeof(image)-3]==82 && image[sizeof(image)-1]==99);
     assert(image[2] == 23 && image[3] == 255);
+    uint32_t local[16*9];
+    for(unsigned i=0;i<16*9;i++)local[i]=0xff000000u|(i<<16)|((255-i)<<8)|(16+i);
+    assert(!hb_scanout_bgra(local,16*9-1,image,sizeof image));
+    assert(!hb_scanout_bgra(local,16*9,image,sizeof image-2));
+    assert(hb_scanout_bgra(local,16*9,image,sizeof image-1));
+    assert(image[sizeof image-1]==99);
+    for(unsigned y=0;y<HB_HEIGHT;y++)for(unsigned x=0;x<HB_WIDTH;x++){
+        size_t pos=((size_t)y*HB_WIDTH+x)*4;unsigned src=y/16*16+x/16;
+        assert(image[pos]==16+src && image[pos+1]==255-src && image[pos+2]==src && image[pos+3]==255);
+    }
+    float fx,fy;bool pressed;
+    assert(hb_marker_probe_input(0,&fx,&fy,&pressed) && fx==.5f && fy==.5f && !pressed);
+    assert(hb_marker_probe_input(2,&fx,&fy,&pressed) && fx==1 && fy==1 && pressed);
+    assert(hb_marker_probe_input(3,&fx,&fy,&pressed) && fx==1 && fy==1 && pressed);
+    assert(hb_marker_probe_input(4,&fx,&fy,&pressed) && fx==1 && fy==1 && !pressed);
+    assert(!hb_marker_probe_input(HB_MARKER_STEPS,&fx,&fy,&pressed));
     float a[HB_TONE_SAMPLES]; assert(!hb_tone(a,HB_TONE_SAMPLES-1)); assert(hb_tone(a,HB_TONE_SAMPLES));
     float rms=0; for (int i=0;i<HB_TONE_SAMPLES;i++) { assert(fabsf(a[i])<=.161f); rms+=a[i]*a[i]; }
     assert(rms/HB_TONE_SAMPLES>.002f && fabsf(a[0])<.00001f && fabsf(a[HB_TONE_SAMPLES-1])<.00001f);

@@ -23,18 +23,18 @@ def reference(shift):
     return expected
 
 
-def canvas(im):
+def canvas(im,sky=None):
+    sky=rgb(CLEAR) if sky is None else sky
     px=im.load()
     step=max(1,min(im.size)//340)
     rows,cols=[],[]
     for y in range(0,im.height,step):
-        found=[x for x in range(0,im.width,step) if distance(px[x,y],rgb(CLEAR))<=5]
+        found=[x for x in range(0,im.width,step) if distance(px[x,y],sky)<=5]
         if len(found)*step>=im.width*.16:
             cols.extend((found[0],found[-1]));rows.append(y)
     if not rows or rows[0]==rows[-1]:raise ValueError("Metal scene canvas sky not found")
     x0,x1=min(cols),max(cols);y0,y1=rows[0],rows[-1]
     if not 1.66<(x1-x0)/(y1-y0)<1.90:raise ValueError("unexpected Metal scene canvas aspect ratio")
-    sky=rgb(CLEAR)
     for y in (y0+3*step,y1-3*step):
         while x0>0 and distance(px[x0-1,y],sky)<=5:x0-=1
         while x1+1<im.width and distance(px[x1+1,y],sky)<=5:x1+=1

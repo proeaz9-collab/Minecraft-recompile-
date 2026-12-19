@@ -17,6 +17,18 @@ elf="${HB_ELF:-$tmp/demo.elf}"
 entry_format="${HB_ENTRY_FORMAT:-auto}"
 bind_sysfs="${HB_BIND_SYSFS:-0}"
 bind_homebrew="${HB_BIND_HOMEBREW:-0}"
+marker_demo="${HB_MARKER_DEMO:-0}"
+marker_prepare="${HB_MARKER_PREPARE_ONLY:-0}"
+if [[ "$marker_prepare" == 1 && "$marker_demo" != 1 ]];then
+    echo 'HB_MARKER_PREPARE_ONLY requires HB_MARKER_DEMO=1' >&2;exit 2
+fi
+if [[ "$marker_demo" == 1 ]];then
+    if [[ -z "${HB_ELF:-}" || "${HB_SCENE_DEMO:-0}" == 1 || "${HB_STATIC_TLS:-0}" == 1 ]];then
+        echo 'Marker demo needs the original marker ELF; scene/TLS profiles are separate.' >&2;exit 2
+    fi
+    entry_format=opd32;bind_homebrew=1
+    python3 -B ios/marker_assets.py "$elf" "$app"
+fi
 if [[ -z "${HB_ELF:-}" ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
@@ -33,6 +45,12 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$marker_prepare" == 1 ]];then
+    mkdir "$out/marker-prepared"
+    install -m 644 "$tmp/guest.c" "$app/marker.rgb" "$app/marker-manifest.json" "$out/marker-prepared"
+    printf '%s\n' 'Prepared marker sources and palette only: no Apple binary or IPA.'
+    exit 0
+fi
 case "${HB_TARGET:-device}" in
     device) platform=iphoneos; target=arm64-apple-ios15.0 ;;
     simulator) platform=iphonesimulator; target=arm64-apple-ios15.0-simulator ;;
@@ -64,6 +82,9 @@ if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     xcrun --sdk "$platform" metallib "$tmp/scene.air" -o "$app/RSXScene.metallib"
 fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
+if [[ "$marker_demo" == 1 ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.marker "$app/Info.plist"
+fi
 if [[ "$platform" == iphonesimulator ]]; then
     plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
     plutil -remove UIRequiredDeviceCapabilities "$app/Info.plist"

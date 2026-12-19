@@ -512,3 +512,25 @@ the Linux hosts. All 45 unit tests plus host and graphics checks passed.
 Run examples/test_psl1ght.sh with optional HB_MARKER_FRAMES (existing output
 directory) and HB_MARKER_OUTPUT (original ELF). No physical touch, Apple
 Metal rendering, iOS build, or Minecraft frame was verified.
+
+39. **Local iOS preparation: use the same original marker ELF in the
+application and Simulator harness.** A dedicated optional bundle mounts
+the exact read-only palette. Metal and UIKit now share the portable
+conversion of guest scanout into a BGRA drawable. The Simulator probe is
+opt-in; it steps through six hard-coded samples from the same host input
+helper as the Linux probe. It checks a screenshot on every yielded frame,
+compares 576 interior samples per screenshot, requires same-process
+queue/guest evidence and matching bundle provenance, and then verifies
+guest exit 42. Default verification requires Metal; HB_MARKER_RENDERER=UIKit
+selects the software canvas intentionally.
+
+Verified without Apple tooling: repeated runs of the preparation entry
+point produced identical translated C and palette. That exact C plus
+the shared host-surface code ran on x86-64 and emulated ARM64 Linux;
+the 12 raw guest frames match each other and the prior checkpoint, and
+the Linux probe checks all expanded BGRA output byte by byte. The
+screenshot checker accepted actual guest pixels in synthetic screen
+layouts and rejected a stale release frame and mismatched proof data.
+Host tests and 45 unit tests passed. No Apple binary, unsigned device IPA,
+Simulator launch, physical touch, Metal draw, or Minecraft frame was
+verified for this change.

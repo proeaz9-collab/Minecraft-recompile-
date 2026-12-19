@@ -213,3 +213,25 @@ guest VRAM before public flip; there is no RSX shader execution. The
 original PSL1GHT-linked probe presents six frames and changes only one
 source texel between its last two flips. Earlier hosted screenshots do not
 establish this new path ran on iOS.
+
+### Original controller marker on Simulator
+
+Run examples/test_psl1ght.sh on Linux with HB_MARKER_OUTPUT set to an
+absolute path to marker.elf, then transfer only that original readable
+ELF and the repository checkout to a Mac with Xcode, Simulator and Pillow.
+
+    HB_MARKER_ELF=/absolute/path/to/marker.elf bash ios/test-marker-simulator.sh
+
+The dedicated bundle is separate from the menu and Cell Valley. Its
+six fixed samples are not a physical touch or controller test. Screenshots,
+bundle manifest and guest proof go under build/marker-simulator. Set
+HB_MARKER_RENDERER=UIKit to require the software canvas instead of Metal.
+Use a fresh output directory as the first argument when repeating a run.
+
+Linux preparation, without producing an Apple binary:
+
+    HB_ELF=/absolute/path/to/marker.elf HB_MARKER_DEMO=1 HB_MARKER_PREPARE_ONLY=1 \
+      bash ios/build-ipa.sh build/marker-prep
+
+The marker-prepared subdirectory contains source and data, not an IPA.
+Synthetic screen/layout checks do not substitute for a Simulator run.

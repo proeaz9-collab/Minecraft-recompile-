@@ -24,6 +24,10 @@
 @end
 
 @interface HomebrewScreen : UIViewController <MTKViewDelegate>
+- (void)runGuestInput:(uint32_t)input;
+#if TARGET_OS_SIMULATOR
+- (void)advanceMarkerProbe;
+#endif
 @end
 @implementation HomebrewScreen {
     TouchCanvas *_canvas; UILabel *_status, *_guide;
@@ -31,7 +35,8 @@
     UIImageView *_softwareCanvas;
     NSString *_sceneMarker;
     uint64_t _sequenceLeft;
-    unsigned _firstDisplayID; BOOL _isScanoutProbe,_advanceScanout;
+    unsigned _firstDisplayID; BOOL _isScanoutProbe,_advanceScanout,_isMarkerProbe;
+    unsigned _markerStep; NSTimer *_markerTimer;
 #endif
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _scenePipeline;
@@ -46,7 +51,7 @@
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
     HBGuestMachine _machine;
-    NSData *_bundleMesh;
+    NSData *_bundleMesh,*_bundleMarker;
     CFTimeInterval _last;
 }
 
@@ -70,6 +75,18 @@
     if(meshURL) {
         _bundleMesh=[NSData dataWithContentsOfURL:meshURL];
         if(_bundleMesh) cell_fs_mount(&_machine.files,"/app_home/cell-valley.mesh",_bundleMesh.bytes,_bundleMesh.length);
+    }
+    NSURL *markerURL=[NSBundle.mainBundle URLForResource:@"marker" withExtension:@"rgb"];
+    if (markerURL) {
+        _bundleMarker=[NSData dataWithContentsOfURL:markerURL];
+        if (_bundleMarker.length==12 && cell_fs_mount(&_machine.files,"/app_home/marker.rgb",_bundleMarker.bytes,_bundleMarker.length)) {
+            _guide.text=@"Move the marker with touch or the gamepad. Hold A to change its color.";
+#if TARGET_OS_SIMULATOR
+            _isMarkerProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-marker-test"];
+#endif
+        } else {
+            _status.text=@"Invalid original marker palette";return;
+        }
     }
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
@@ -152,6 +169,18 @@
 #if TARGET_OS_SIMULATOR
 - (void)activateSimulatorProbeIfRequested {
     NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
+    if (_isMarkerProbe) {
+        [self advanceMarkerProbe];
+        if (_softwareCanvas) {
+            __weak HomebrewScreen *weakSelf=self;
+            _markerTimer=[NSTimer scheduledTimerWithTimeInterval:.05 repeats:YES block:^(NSTimer *timer){
+                HomebrewScreen *screen=weakSelf;
+                if (!screen) { [timer invalidate];return; }
+                [screen advanceMarkerProbe];
+            }];
+        }
+        return;
+    }
     if ([args containsObject:@"--hb-scene-sequence"]) {
         hb_touch(&_pointer,.05f,.5f);
         [self runGuestActivated:NO];
@@ -168,6 +197,33 @@
         [self runGuestActivated:YES];
     }
 }
+/* Marker smoke input enters the same quantization and native bridge as the
+ * normal app. Numbered files come only from a local simulator harness. */
+- (void)advanceMarkerProbe {
+    if (!_isMarkerProbe || _markerStep>HB_MARKER_STEPS) return;
+    const unsigned step=_markerStep+1;
+    NSString *dir=NSTemporaryDirectory();
+    if (step>1 && ![NSFileManager.defaultManager fileExistsAtPath:
+                     [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-marker-step-%u",step]]]) return;
+    float x=.5f,y=.5f;bool pressed=false;
+    (void)hb_marker_probe_input(_markerStep,&x,&y,&pressed);
+    hb_touch(&_pointer,x,y);
+    const uint32_t input=hb_guest_input(_pointer.x,_pointer.y,pressed);
+    [self runGuestInput:input];
+    NSDictionary *proof=@{
+        @"environment":@"iOS Simulator",@"renderer":(_softwareCanvas ? @"UIKit" : @"Metal"),
+        @"app_pid":@(NSProcessInfo.processInfo.processIdentifier),@"step":@(step),
+        @"input":@(input),@"result":@(_result),@"failure":@(_machine.failure),
+        @"guest_open":@(_machine.guest.opened!=0),@"scanout_valid":@(_scanout.valid),
+        @"id":@(_scanout.id),@"flips":@(_machine.queue.flips),@"drains":@(_machine.queue.drains),
+        @"clears":@(_machine.queue.surface_clears),@"clear_pixels":@(_machine.queue.surface_clear_pixels),
+        @"queue_get":@(_machine.queue.get),@"palette_bytes":@(_bundleMarker.length)
+    };
+    NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
+    [data writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-marker-proof-%u.json",step]] atomically:YES];
+    _markerStep=step;
+    if (_markerStep>HB_MARKER_STEPS) [_markerTimer invalidate];
+}
 - (void)simulatorTap:(UITapGestureRecognizer *)gesture {
     CGSize sz=_softwareCanvas.bounds.size;
     if (sz.width<=0 || sz.height<=0) return;
@@ -177,8 +233,9 @@
 - (void)refreshSoftwareCanvas {
     if (!_softwareCanvas) return;
     NSMutableData *data=[NSMutableData dataWithLength:HB_WIDTH*HB_HEIGHT*4];
-    BOOL ok=_showMenu ? hb_menu_frame(&_menu,_clearARGB,data.mutableBytes,data.length)
-                      : hb_frame(&_pointer,_result,data.mutableBytes,data.length);
+    BOOL ok=_scanout.valid ? hb_scanout_bgra(_scanout.argb,HB_SCAN_W*HB_SCAN_H,data.mutableBytes,data.length)
+              : _showMenu ? hb_menu_frame(&_menu,_clearARGB,data.mutableBytes,data.length)
+                          : hb_frame(&_pointer,_result,data.mutableBytes,data.length);
     if (!ok) return;
     CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -199,9 +256,12 @@
 #if TARGET_OS_SIMULATOR
     /* Hold the actual current guest buffer until its numbered marker exists.
      * Each marker advances at most one public flip in this process. */
-    if(_isScanoutProbe && _scanout.valid && !_advanceScanout)return;
+    if(_isMarkerProbe || (_isScanoutProbe && _scanout.valid && !_advanceScanout))return;
 #endif
-    uint32_t input=hb_guest_input(_pointer.x,_pointer.y,activated);
+    [self runGuestInput:hb_guest_input(_pointer.x,_pointer.y,activated)];
+}
+- (void)runGuestInput:(uint32_t)input {
+    BOOL activated=(input>>24)!=0;
     if (_ranInput && !activated && _lastInput==input && !_machine.guest.opened) return;
     _ranInput=YES; _lastInput=input&UINT32_C(0x0000ffff);
     HBGuestEffects effects={0};
@@ -215,7 +275,7 @@
     _scanout=effects.scanout;
     if(_scanout.valid){
         _status.text=[NSString stringWithFormat:@"GCM SCANOUT · guest buffer %u",(unsigned)_scanout.id];
-        _guide.text=@"Original guest-written local framebuffer.";
+        if (!_bundleMarker) _guide.text=@"Original guest-written local framebuffer.";
     }
     if (_showScene) {
         _scene=effects.scene;
@@ -228,7 +288,12 @@
     [self refreshSoftwareCanvas];
 #endif
 }
-- (void)dealloc { hb_machine_reset(&_machine); }
+- (void)dealloc {
+#if TARGET_OS_SIMULATOR
+    [_markerTimer invalidate];
+#endif
+    hb_machine_reset(&_machine);
+}
 - (void)suspend:(NSNotification *)unused {
     _canvas.paused=YES; _last=0; [_player stop]; [_engine pause];
 }
@@ -267,8 +332,9 @@
     _advanceScanout=_isScanoutProbe && verifyPan;
     if (verifyPan) hb_touch(&_pointer,.95f,.5f);
 #endif
-    [self runGuestActivated:activated];
+    [self runGuestActivated:(_bundleMarker ? pad.buttonA.isPressed : activated)];
 #if TARGET_OS_SIMULATOR
+    if (_isMarkerProbe) [self advanceMarkerProbe];
     _advanceScanout=NO;
     if (verifyPan) {
         _sceneMarker=nil;
@@ -308,14 +374,9 @@
     uint32_t argb=_clearARGB;
     if (!stage) return;
     BOOL rendered;
-    if(_scanout.valid){
-        uint32_t *dst=(uint32_t *)stage.contents;
-        /* Integer nearest-neighbor expansion of the guest's BE A8R8G8B8,
-         * previously decoded to native uint32. On iOS this stores BGRA. */
-        for(unsigned y=0;y<HB_HEIGHT;y++)for(unsigned x=0;x<HB_WIDTH;x++)
-            dst[y*HB_WIDTH+x]=_scanout.argb[(y*HB_SCAN_H/HB_HEIGHT)*HB_SCAN_W+x*HB_SCAN_W/HB_WIDTH];
-        rendered=YES;
-    }else rendered=_showMenu ? hb_menu_frame(&_menu,argb,stage.contents,stage.length)
+    if(_scanout.valid)
+        rendered=hb_scanout_bgra(_scanout.argb,HB_SCAN_W*HB_SCAN_H,stage.contents,stage.length);
+    else rendered=_showMenu ? hb_menu_frame(&_menu,argb,stage.contents,stage.length)
                            : hb_frame(&_pointer,_result,stage.contents,stage.length);
     if (!rendered) return;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];

@@ -102,6 +102,6 @@ python3 -B "$root/tools/ppu_aot.py" marker.elf --entry-format opd32 --bind-homeb
 sha256sum -c unchanged
 "${HB_MARKER_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
     marker.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
-    "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_marker_probe.c" -lm -o marker
+    "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,HostSurface}.c "$root/examples/psl1ght_marker_probe.c" -lm -o marker
 if [[ -n "${HB_MARKER_TEST_RUNNER:-}" ]];then "$HB_MARKER_TEST_RUNNER" ./marker;else ./marker;fi
 if [[ -n "${HB_MARKER_OUTPUT:-}" ]];then cp marker.elf "$HB_MARKER_OUTPUT";fi
