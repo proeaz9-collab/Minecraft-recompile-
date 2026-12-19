@@ -474,3 +474,22 @@ examples/test_word_rotate.sh cr and examples/test_psl1ght.sh. The
 differential suite matched 408 exact whole-CR/branch/XER triples against
 the QEMU PowerPC64 CPU on each target, and 43 unit tests passed.
 No iOS build, device execution or retail frame is claimed.
+
+37. **Local: ordinary homebrew reads a mixed-endian binary header.**
+Implement the PowerPC indexed instructions lhbrx, lwbrx, sthbrx and
+stwbrx. They use the same guest-memory bounds and write permissions as
+existing loads/stores, take the low operand bits on stores, and do not
+modify CR. The scope is 16 and 32 bits only.
+
+Clang selects all four instructions from a normal C parser using byte
+swaps. The original ELF with public PSL1GHT CRT and sys_fs stubs opens
+a mounted test file, validates big-endian magic and little-endian fields
+and edits two decoded fields in guest RAM without changing the file.
+Correct and malformed byte order, short read, missing file, and reopening
+the original all pass on x86-64 Linux and AArch64 Linux under QEMU.
+The independent PPC64 QEMU reference matched 72 cases per architecture,
+checking original loads, written neighboring bytes, a reload and full CR.
+Additional tests cover permission failures, out-of-range spans and
+reserved encodings. All 44 unit tests passed. Reproduce with
+examples/test_ppu_reference.sh endian, examples/test_word_rotate.sh endian
+and examples/test_psl1ght.sh. No commercial input or iOS run was used.

@@ -72,3 +72,19 @@ sha256sum -c unchanged
 [[ "$(./branch)" == 'status=0 r3=42' ]]
 echo 'Original CR branches passed through PSL1GHT startup: two allowed and two rejected cases, final guest result 42.'
 if [[ -n "${HB_BRANCH_OUTPUT:-}" ]];then cp branch.elf "$HB_BRANCH_OUTPUT";fi
+
+# Mixed BE/LE header from a mounted original fixture through public sysFs.
+# LLVM produces the real indexed byte-reversed loads and stores.
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -DHB_HEADER_FROM_FILE -Dguest_entry=_initialize -S "$root/examples/endian_header_homebrew.c" -o le.s
+for op in lhbrx lwbrx sthbrx stwbrx;do grep -Eq "[[:space:]]$op[.[:space:]]" le.s;done
+"$as" -a64 le.s -o le.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o le.o stubs.o meta.o -o endian.elf
+./postlink endian.elf
+sha256sum endian.elf > unchanged
+python3 -B "$root/tools/ppu_aot.py" endian.elf --entry-format opd32 --bind-sysfs -o endian.c
+sha256sum -c unchanged
+"${HB_ENDIAN_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" \
+    endian.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs}.c "$root/examples/endian_header_probe.c" -o endian
+if [[ -n "${HB_ENDIAN_TEST_RUNNER:-}" ]];then "$HB_ENDIAN_TEST_RUNNER" ./endian;else ./endian;fi
+if [[ -n "${HB_ENDIAN_OUTPUT:-}" ]];then cp endian.elf "$HB_ENDIAN_OUTPUT";fi

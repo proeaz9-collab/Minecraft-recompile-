@@ -42,6 +42,25 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(self.run_guest(fixture([d(14,4,0,3),d(14,3,0,33),m(23,4,3,3,0,31),BLR])),
                          (0,6))
 
+    def test_endian_reversed_memory_and_protection(self):
+        for width,ld,st in ((2,790,918),(4,534,662)):
+            values=bytes.fromhex('dead8f230f7183f3')
+            init=[d(15,4,0,2),d(14,5,0,2)]
+            self.assertEqual(self.run_guest(fixture(init+[xo(3,4,5,ld),BLR],values)),
+                             (0,int.from_bytes(values[2:2+width],'little')))
+            # Normal BE reload must see only the selected span replaced; 16-bit writes
+            # leave the other six bytes untouched. RA=0 is encoded base zero.
+            store=[d(15,4,0,2),d(14,4,4,2),d(15,3,0,0x1234),
+                   d(24,3,3,0xeea5),xo(3,0,4,st),d(15,4,0,2),d(58,3,4,0),BLR]
+            new=values[:2]+(0x1234eea5&((1<<(8*width))-1)).to_bytes(width,'little')+values[2+width:]
+            self.assertEqual(self.run_guest(fixture(store,values)),(0,int.from_bytes(new,'big')))
+            self.assertEqual(self.run_guest(fixture([d(15,4,0,1),xo(3,0,4,st),BLR]))[0],3)
+            self.assertEqual(self.run_guest(fixture([d(15,4,0,2),d(14,4,4,63),xo(3,0,4,ld),BLR]))[0],3)
+            self.assertEqual(self.run_guest(fixture([d(15,4,0,2),d(14,4,4,63),xo(3,0,4,st),BLR]))[0],3)
+            for op in (ld,st):
+                with self.assertRaises(InputError):
+                    generate(fixture([xo(3,4,5,op,1),BLR]))
+
     def test_condition_logic_aliasing_routing_and_reserved_fields(self):
         def xl(t,a,b,x,tail=0):return 19<<26|t<<21|a<<16|b<<11|x<<1|tail
         cmp0=0x2c040002

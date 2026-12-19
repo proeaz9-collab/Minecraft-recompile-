@@ -6,17 +6,18 @@ case "${1:-}" in
     fpu) fixture=examples/fpu_guest.c; label="scalar floating-point" ;;
     sra) fixture=examples/sra_guest.c; label="signed arithmetic shifts" ;;
     cr) fixture=examples/cr_branch_homebrew.c; label="condition-register-controlled branches" ;;
+    endian) fixture=examples/endian_header_homebrew.c; label="mixed-endian binary header" ;;
     clz) fixture=examples/clz_guest.c; label="count leading zeros" ;;
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|atomics|rotword|clz|sra|cr" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|atomics|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
 clang="${PPC_CLANG:-clang}"
 as="${PPC_AS:-powerpc64-linux-gnu-as}"
 ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
-cc="${CC:-cc}"
+cc="${HB_REFERENCE_TEST_CC:-${CC:-cc}}"
 qemu="${QEMU_PPC64:-qemu-ppc64}"
 "$clang" --target=powerpc64-linux-gnu -mabi=elfv2 -mcpu=970 -ffreestanding -O1 -g0 \
     -ffp-contract=off -fno-addrsig -fno-stack-protector -fno-pie \
@@ -36,12 +37,19 @@ if [[ "${1:-}" == cr ]]; then
     for op in cmpwi crandc cror mcrf mtocrf;do grep -Eq "[[:space:]]$op[.[:space:]]" "$d/guest.s";done
     grep -Eq '[[:space:]](bf|bc)[[:space:]]' "$d/guest.s"
 fi
+if [[ "${1:-}" == endian ]]; then
+    for op in lhbrx lwbrx sthbrx stwbrx;do grep -Eq "[[:space:]]$op[.[:space:]]" "$d/guest.s";done
+fi
 "$as" -a64 -o "$d/guest.o" "$d/guest.s"
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"
 python3 -B tools/ppu_aot.py "$d/guest.elf" -o "$d/guest.c"
 "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -Iruntime \
     runtime/ppu.c "$d/guest.c" examples/run.c -o "$d/native"
-translated="$("$d/native")"
+if [[ -n "${HB_REFERENCE_TEST_RUNNER:-}" ]];then
+    translated="$("$HB_REFERENCE_TEST_RUNNER" "$d/native")"
+else
+    translated="$("$d/native")"
+fi
 [[ "$translated" == 'status=0 r3=42' ]]
 # Linux-only adapter for the independent CPU oracle. The recompiler never
 # receives this ELF or implements the host Linux exit syscall.
