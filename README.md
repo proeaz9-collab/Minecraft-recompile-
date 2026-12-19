@@ -102,3 +102,12 @@ a concurrent guest scheduler or cross-thread memory model. Storage barriers
 preserve the already-serial guest execution order in this profile.
 `bash examples/test_ppu_reference.sh atomics` verifies compiler-generated
 success and failure cases against an independent QEMU PowerPC64 execution.
+
+### Original guest-driven Metal scene
+
+`HB_SCENE_DEMO=1 bash ios/build-ipa.sh build/scene-ios` builds Cell Valley,
+an original visual guest. Its translated PowerPC code moves and submits
+colored terrain triangles; Metal renders them with a precompiled shader.
+The portable scene tests and real Simulator screenshot checks are described
+in [the iOS notes](ios/README.md#cell-valley-real-guest-produced-metal-geometry).
+This is not a retail game frame.

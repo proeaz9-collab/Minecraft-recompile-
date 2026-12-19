@@ -1,0 +1,17 @@
+#ifndef HB_RSX_SCENE_H
+#define HB_RSX_SCENE_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Project-local RSX-like flat triangle stream; not a general PS3 GPU command set. */
+enum { HB_SCENE_MAX_VERTICES=240, HB_SCENE_WIRE_MAX=12+HB_SCENE_MAX_VERTICES*12 };
+typedef struct { uint16_t x,y; uint32_t argb; } HBSceneVertex;
+typedef struct {
+    unsigned count;
+    HBSceneVertex v[HB_SCENE_MAX_VERTICES];
+} HBScene;
+typedef struct { float x,y; uint32_t argb; } HBMetalVertex;
+bool hb_scene_decode(const uint8_t *bytes,size_t length,HBScene *output);
+bool hb_scene_metal_vertices(const HBScene *scene,HBMetalVertex *output,size_t capacity);
+#endif

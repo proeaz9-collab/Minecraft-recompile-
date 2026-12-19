@@ -31,6 +31,9 @@
     UIImageView *_softwareCanvas;
 #endif
     id<MTLCommandQueue> _queue;
+    id<MTLRenderPipelineState> _scenePipeline;
+    HBScene _scene;
+    BOOL _showScene;
     AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
     HBPointer _pointer; uint64_t _result;
     uint32_t _clearARGB, _lastInput;
@@ -71,6 +74,20 @@
     if (!dev) { _guide.text=@"Metal is unavailable on this device."; return; }
 #endif
     _queue=[dev newCommandQueue];
+    if (_showScene) {
+        NSURL *libURL=[NSBundle.mainBundle URLForResource:@"RSXScene" withExtension:@"metallib"];
+        NSError *error=nil;
+        id<MTLLibrary> sceneLib=libURL ? [dev newLibraryWithURL:libURL error:&error] : nil;
+        if (sceneLib) {
+            MTLRenderPipelineDescriptor *pipeline=[MTLRenderPipelineDescriptor new];
+            pipeline.vertexFunction=[sceneLib newFunctionWithName:@"hb_scene_vertex"];
+            pipeline.fragmentFunction=[sceneLib newFunctionWithName:@"hb_scene_fragment"];
+            pipeline.colorAttachments[0].pixelFormat=MTLPixelFormatBGRA8Unorm;
+            _scenePipeline=[dev newRenderPipelineStateWithDescriptor:pipeline error:&error];
+        }
+        _guide.text=_scenePipeline ? @"Guest triangles drawn with Metal. Drag to pan."
+            : [@"Scene pipeline unavailable: " stringByAppendingString:error.localizedDescription ?: @"no compiled Metal library"];
+    }
     _canvas=[[TouchCanvas alloc] initWithFrame:CGRectZero device:dev];
     _canvas.colorPixelFormat=MTLPixelFormatBGRA8Unorm;
     _canvas.framebufferOnly=NO; /* blit into a drawable; no runtime shader compilation */
@@ -105,7 +122,12 @@
 
 #if TARGET_OS_SIMULATOR
 - (void)activateSimulatorProbeIfRequested {
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-probe"]) {
+    NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
+    if ([args containsObject:@"--hb-scene-left"] || [args containsObject:@"--hb-scene-right"]) {
+        hb_touch(&_pointer,[args containsObject:@"--hb-scene-right"]?.95f:.05f,.5f);
+        [self runGuestActivated:NO];
+    }
+    if ([args containsObject:@"--hb-smoke-probe"]) {
         hb_touch(&_pointer,.5f,.43f);
         [self runGuestActivated:YES];
     }
@@ -148,6 +170,11 @@
     if (rc!=PPU_OK) return;
     if (effects.has_clear) _clearARGB=effects.argb;
     _showMenu=effects.has_menu;
+    _showScene=effects.has_scene;
+    if (_showScene) {
+        _scene=effects.scene;
+        _status.text=[NSString stringWithFormat:@"CELL VALLEY · %u guest triangles",_scene.count/3];
+    }
     if (_showMenu) hb_menu_update(&_menu,effects.menu_row,effects.menu_activated,_result==42);
     if (effects.wants_tone) [self playTone];
 #if TARGET_OS_SIMULATOR
@@ -190,6 +217,10 @@
     [self runGuestActivated:activated];
     id<CAMetalDrawable> drawable=view.currentDrawable;
     if (!drawable || !_queue || drawable.texture.width!=HB_WIDTH || drawable.texture.height!=HB_HEIGHT) return;
+    if (_showScene) {
+        [self drawSceneInView:view drawable:drawable];
+        return;
+    }
     /* A staging buffer lives until the retained-reference command buffer completes. */
     const NSUInteger length=HB_WIDTH*HB_HEIGHT*4;
     id<MTLBuffer> stage=[view.device newBufferWithLength:length options:MTLResourceStorageModeShared];
@@ -216,6 +247,29 @@
         destinationLevel:0 destinationOrigin:MTLOriginMake(x,y,0)];
     [blit endEncoding]; [cmd presentDrawable:drawable]; [cmd commit];
 }
+- (void)drawSceneInView:(MTKView *)view drawable:(id<CAMetalDrawable>)drawable {
+    if (!_scenePipeline || !_scene.count) return;
+    id<MTLBuffer> buffer=[view.device newBufferWithLength:_scene.count*sizeof(HBMetalVertex)
+        options:MTLResourceStorageModeShared];
+    if (!buffer || !hb_scene_metal_vertices(&_scene,buffer.contents,_scene.count)) return;
+    uint32_t argb=_clearARGB;
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture=drawable.texture;
+    pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+    pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+    pass.colorAttachments[0].clearColor=MTLClearColorMake(((argb>>16)&255)/255.,
+        ((argb>>8)&255)/255.,(argb&255)/255.,(argb>>24)/255.);
+    id<MTLRenderCommandEncoder> render=[cmd renderCommandEncoderWithDescriptor:pass];
+    [render setRenderPipelineState:_scenePipeline];
+    [render setCullMode:MTLCullModeNone];
+    [render setVertexBuffer:buffer offset:0 atIndex:0];
+    [render drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:_scene.count];
+    [render endEncoding];
+    [cmd presentDrawable:drawable];
+    [cmd commit];
+}
+
 @end
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>

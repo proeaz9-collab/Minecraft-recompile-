@@ -33,6 +33,7 @@ jobs:
           python3 -B -m unittest discover -s tests -v
           sh runtime/cell/test.sh
           bash ios/test-host.sh
+          bash ios/test-scene.sh
       - name: Capture the actual guest-driven homebrew menu framebuffer
         run: bash ios/capture-menu.sh
       - uses: actions/upload-artifact@v4
@@ -94,6 +95,54 @@ jobs:
             build/simulator/*.json
             build/simulator/render-result.txt
           if-no-files-found: warn
+          retention-days: 7
+  ios-scene:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record exact Metal scene provenance
+        env:
+          DISPATCH_MODEL: ${{ inputs.contributor_model }}
+          DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
+        run: python3 tools/build_info.py --output build/scene-simulator/build-info.json
+      - name: Set up Metal compiler and PNG comparison
+        run: |
+          if ! xcrun --sdk iphonesimulator metal --version; then
+            xcodebuild -downloadComponent metalToolchain
+          fi
+          python3 -m venv "$RUNNER_TEMP/verify-scene"
+          "$RUNNER_TEMP/verify-scene/bin/pip" install 'Pillow==13.0.0'
+      - name: Boot iPhone Simulator and inspect two actual guest-driven Metal frames
+        shell: bash
+        run: |
+          export HB_VERIFY_PYTHON="$RUNNER_TEMP/verify-scene/bin/python"
+          export HB_BUILD_INFO=build/scene-simulator/build-info.json
+          bash ios/test-scene-simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cell-Valley-iOS-Simulator-Metal-frames
+          path: |
+            build/scene-simulator/*.png
+            build/scene-simulator/*.json
+            build/scene-simulator/render-result.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Package the same guest as an unsigned iPhoneOS ARM64 IPA
+        env:
+          HB_SCENE_DEMO: "1"
+          HB_BUILD_INFO: build/scene-simulator/build-info.json
+        run: bash ios/build-ipa.sh build/scene-ios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cell-Valley-iOS-arm64-unsigned
+          path: |
+            build/scene-ios/HomebrewAOT-unsigned.ipa
+            build/scene-simulator/build-info.json
+          if-no-files-found: error
           retention-days: 7
   ipa:
     runs-on: macos-15

@@ -14,7 +14,10 @@ if [[ -n "${HB_BUILD_INFO:-}" ]]; then
     install -m 644 "$HB_BUILD_INFO" "$app/build-info.json"
 fi
 elf="${HB_ELF:-$tmp/demo.elf}"
-if [[ -z "${HB_ELF:-}" ]]; then python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
+if [[ -z "${HB_ELF:-}" ]]; then
+  if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then python3 -B ios/make_scene_demo.py "$elf"
+  else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
+fi
 python3 tools/ppu_aot.py "$elf" -o "$tmp/guest.c"
 case "${HB_TARGET:-device}" in
     device) platform=iphoneos; target=arm64-apple-ios15.0 ;;
@@ -31,11 +34,16 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/lv2.c -o "$tmp/lv2.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_lv2.c -o "$tmp/dispatch.o"
 "$cc" "${args[@]}" -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
+"$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/menu.o" "$tmp/app.o" \
+"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
+if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
+    xcrun --sdk "$platform" metal -c ios/RSXScene.metal -o "$tmp/scene.air"
+    xcrun --sdk "$platform" metallib "$tmp/scene.air" -o "$app/RSXScene.metallib"
+fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
 if [[ "$platform" == iphonesimulator ]]; then
     plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"

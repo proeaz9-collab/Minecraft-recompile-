@@ -88,3 +88,22 @@ menu heading and the area containing **PROBE PASSED 42**. If the default
 display path is unavailable, the script can retry with its explicitly
 labeled UIKit software canvas. This is separate from the unsigned,
 arm64 **iPhoneOS** device IPA and is not physical hardware verification.
+
+### Cell Valley: real guest-produced Metal geometry
+
+The original Cell Valley homebrew is different from the diagnostic menu.
+Its PowerPC code reads the camera input, changes every vertex X coordinate
+with a PPC loop, and submits colored triangles in a bounded project-local
+stream, plus a separate RSX clear packet. The host validates the complete
+stream transactionally and converts coordinates to clip space; the
+precompiled Metal shader and a real Metal draw call produce the scene.
+This includes no CPU scene-rendering fallback and is not an implementation
+of arbitrary game RSX packets. The scene is original and not from Minecraft.
+
+On a Mac with the Xcode Metal toolchain and Python Pillow, run
+`bash ios/test-scene-simulator.sh` for genuine iPhone Simulator captures.
+The test launches the guest at two different camera inputs and verifies
+thousands of expected geometry and camera-sensitive pixels against a
+separate CPU reference (used in tests only). The CI scene job publishes
+its actual screenshots. To build a separate scene device archive, run
+`HB_SCENE_DEMO=1 bash ios/build-ipa.sh build/scene-ios`; it is unsigned.

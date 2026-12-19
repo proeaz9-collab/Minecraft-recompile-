@@ -1,0 +1,93 @@
+"""Build Cell Valley, an original PowerPC homebrew that emits colored triangles."""
+import argparse
+import math
+from pathlib import Path
+import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
+from make_demo import fixture
+
+PALETTE = {
+    "sun":0xfff9cd83, "far":0xff5e5382, "farbright":0xff886e96,
+    "mid":0xff3d5476, "snow":0xffa4b3c4, "grass":0xff427f79,
+    "copper":0xffa86855, "slope":0xff275356, "water":0xff43afbf,
+    "wake":0xff9de2d3, "stone":0xff813f75, "light":0xffe59892,
+    "shadow":0xff542c58, "tree":0xff345866, "leaves":0xff75a788,
+    "near":0xff23495a,
+}
+CLEAR=0xff1c3352
+WIDTH, HEIGHT=256,144
+
+def mesh(shift=0):
+    vertices=[]
+    def triangle(color,a,b,c):
+        vertices.extend((x+shift,y,PALETTE[color]) for x,y in (a,b,c))
+    def quad(color,a,b,c,d):
+        triangle(color,a,b,c); triangle(color,a,c,d)
+    def poly(color,*pts):
+        for i in range(1,len(pts)-1):triangle(color,pts[0],pts[i],pts[i+1])
+    def island(x,y,w,d,h):
+        top=(x,y-d); right=(x+w,y); bottom=(x,y+d); left=(x-w,y)
+        quad("stone",top,right,bottom,left)
+        quad("light",left,bottom,(x,y+d+h),(x-w,y+h))
+        quad("shadow",bottom,right,(x+w,y+h),(x,y+d+h))
+    # Sun and overlapping mountain silhouettes.
+    disc=[(round(179+22*math.cos(i*math.pi/6)),round(34+22*math.sin(i*math.pi/6))) for i in range(12)]
+    for i in range(len(disc)):triangle("sun",(179,34),disc[i],disc[(i+1)%len(disc)])
+    triangle("farbright",(18,86),(72,39),(115,90))
+    triangle("far",(26,91),(94,47),(139,92))
+    triangle("far",(95,91),(151,38),(207,92))
+    triangle("farbright",(137,91),(194,53),(236,91))
+    triangle("mid",(19,104),(59,61),(103,104))
+    triangle("mid",(68,103),(124,51),(173,103))
+    triangle("mid",(137,103),(166,69),(224,103))
+    triangle("snow",(110,65),(124,51),(140,67))
+    # Valley plane, river bend and contrasting shoreline.
+    quad("slope",(20,96),(234,95),(231,139),(22,139))
+    poly("grass",(26,92),(104,84),(125,89),(130,97),(94,107),(25,130))
+    poly("grass",(158,88),(233,92),(236,136),(170,134),(158,113),(143,100))
+    quad("water",(122,89),(158,89),(146,104),(100,121))
+    quad("water",(146,104),(100,121),(124,139),(174,137))
+    triangle("water",(146,104),(174,137),(186,130))
+    triangle("wake",(107,122),(157,112),(126,125))
+    triangle("wake",(138,130),(175,125),(154,132))
+    # A three-layer floating stone form and two little trees.
+    island(76,82,26,8,12)
+    island(76,66,20,7,15)
+    island(76,55,12,4,10)
+    for x,y in ((39,116),(203,114),(215,125)):
+        quad("copper",(x-1,y-8),(x+2,y-8),(x+2,y+2),(x-1,y+2))
+        triangle("tree",(x-8,y-4),(x,y-26),(x+9,y-4))
+        triangle("leaves",(x-8,y-4),(x,y-26),(x+1,y-5))
+    triangle("near",(24,139),(47,123),(68,139))
+    triangle("near",(184,139),(201,126),(227,139))
+    return vertices
+
+def d(op,t,a,i):return op<<26|t<<21|a<<16|(i&65535)
+def x(t,a,b,xo):return 31<<26|t<<21|a<<16|b<<11|xo<<1
+def li(t,i):return d(14,t,0,i)
+
+def program(corrupt=False):
+    vertices=mesh()
+    packet=struct.pack(">II",0x48425343,len(vertices))
+    packet+=b"".join(struct.pack(">III",vx,vy,c) for vx,vy,c in vertices)
+    packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
+    clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
+    sc=0x44000002
+    body=[
+        li(11,0x4840),sc, d(28,3,9,255),li(7,4),x(9,9,7,539),  # shift = input.x >> 4
+        d(15,10,0,2),d(14,12,10,8),li(7,len(vertices)),x(7,9,0,467),
+        d(32,6,12,0),x(6,6,9,266),d(36,6,12,0),d(14,12,12,12),0x4200fff0,
+        d(14,3,10,len(packet)),li(4,len(clear)),li(11,0x4841),sc, # valid GPU clear first
+        d(14,3,10,0),li(4,len(packet)),li(11,0x4844),sc,          # transactional draw
+        li(3,len(vertices)//3),0x4e800020,
+    ]
+    assert len(vertices)<=240
+    return fixture(body,packet+clear)
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("elf",type=Path)
+    p.add_argument("--corrupt",action="store_true")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt))
