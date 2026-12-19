@@ -198,3 +198,11 @@ pixels, not a host-generated fixture. The simulator harness holds the guest
 between flip calls to capture each. `scanout-{2,5}.png` and
 `scanout-sequence.json` belong to this third original guest. The triangle
 renderer is not connected to these local-memory display surfaces yet.
+
+**Local NV4097 target-0 experiment.** A separate narrow decoder can clear
+and rasterize opaque, flat-color, pretransformed guest array triangles into
+a 16×9 pitched local surface. All fragments are planned before a byte is
+committed. A later public GCM flip reads those bytes. This Linux-tested
+path is software writeback, distinct from drawing the older scene directly
+with Metal. Follow the exact commit's evidence; images from previously
+hosted runs do not establish that this new path ran in Simulator.

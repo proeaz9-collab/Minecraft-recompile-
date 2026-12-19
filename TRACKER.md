@@ -313,3 +313,31 @@ are guest CPU-written. Nothing was tested on a physical phone or with retail
 code. The same ELF contains no private presentation trap and no retail input.
 Next meaningful graphics dependency: connect a bounded GPU render-target write
 to this scanout path. Separately, no authorized readable Minecraft inputs.
+
+29. **Local-only continuation: NV4097 software raster writes into local color0
+before public flip.** Based on the hosted display-buffer checkpoint, scoped
+local clear/writeback (including 18 unregistered-surface endpoint cases) was
+reconstructed and retested. The original pinned-toolchain C guest builds a
+real command stream, flips IDs 2 and 5, clears exactly 50 pixels in the
+pitched ID 5 surface and flips again. It then submits original main-memory
+vertex/color arrays for two opposite-winding triangles, clipped to its
+scissor rectangle. It reads altered pixels, the neighboring old color, and
+untouched pitch padding back with ordinary PPU loads **before** the fourth
+public flip. Final success is computed by the guest (42).
+
+`bash examples/test_psl1ght.sh` checks all 576 visible texels over four
+flips. Optional `HB_SCANOUT_PPM=/tmp/target.ppm` records the final 16×9
+snapshot through the same native bridge tested on Linux. `bash
+ios/test-scene.sh` separately checks indexed seam ownership (16 covered
+samples, no doubling), 12 malformed clear and 7 late-draw rollback cases
+across every word of the 64 KiB region, and all previous queue/depth cases.
+The entire clear + draw transaction remains invisible until fully validated.
+The local target returns no Metal triangle overlay; its only output is
+guest VRAM. It uses deterministic CPU software raster, sample centers,
+half-open edges, opaque flat triangles with whole-pixel pretransformed
+XY, Z=0, and a single linear A8R8G8B8 target of size 16×9. Not a programmable
+pipeline, not general render-to-texture, not hardware GPU rasterization,
+not a retail title. These new writes were **not** published or run on iOS.
+[Hosted scanout CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50486033664)
+is for earlier revision 567a1676 only: five jobs passed, and its two
+CPU-written homebrew snapshots matched all 576 screenshot samples each.

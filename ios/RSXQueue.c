@@ -127,6 +127,98 @@ static bool word(Reader *r,uint32_t *v){
        ppu_read(r->s,(uint64_t)r->q->base+(r->pos-r->q->io),4,&data)!=PPU_OK)return false;
     r->spent++;r->pos+=4;*v=(uint32_t)data;return true;
 }
+/* Narrow NV4097 target-0 profile: pretransformed opaque flat triangles and/or
+ * a color clear. Target setup and all commands must fit in the same drain.
+ * All parsing, validation and rasterization precede any guest-memory write. */
+typedef struct {
+    uint32_t pitch,offset,x,y,w,h,color;
+    bool clear;
+    size_t draw_at;
+} LocalTarget;
+typedef struct {
+    uint16_t dirty[HB_SCAN_H];
+    uint8_t rows[HB_SCAN_H][4*HB_SCAN_W];
+} TargetWrites;
+static uint32_t from_be(const uint8_t *p){
+    return (uint32_t)p[0]<<24|(uint32_t)p[1]<<16|(uint32_t)p[2]<<8|p[3];
+}
+static bool target_plan(const uint8_t *p,size_t len,LocalTarget *v){
+    const unsigned setup=511,color=512;
+    unsigned seen=0;size_t at=0;v->draw_at=len;
+    while(at<len){
+        uint32_t h=from_be(p+at);
+        unsigned count=(h>>18)&0x7ff,method=h&0x1ffc;
+        if(!count || count>(len-at-4)/4 || (h&~UINT32_C(0x5ffc1ffc)))return false;
+        if(method==0x1680 || method==0x168c || method==0x1740 || method==0x174c || method==0x1714 ||
+           method==0x181c || method==0x1820){
+            v->draw_at=at;break; /* the remaining words are validated as a complete draw */
+        }
+        at+=4;
+        for(unsigned i=0;i<count;i++,at+=4){
+            uint32_t arg=from_be(p+at);unsigned bit=0;
+            if(v->clear){
+                if(method!=0x100 || arg)return false; /* only ordinary trailing NOP before a draw */
+            }else switch(method){
+            case 0x194:bit=1;if(arg!=0xfeed0000)return false;break; /* color0 DMA: local */
+            case 0x200:bit=2;if(arg!=((uint32_t)HB_SCAN_W<<16))return false;break;
+            case 0x204:bit=4;if(arg!=((uint32_t)HB_SCAN_H<<16))return false;break;
+            case 0x208:bit=8;if(arg!=0x03040128)return false;break; /* linear A8R8G8B8 */
+            case 0x20c:bit=16;v->pitch=arg;break;
+            case 0x210:bit=32;v->offset=arg;break;
+            case 0x220:bit=64;if(arg!=1)return false;break;
+            case 0x8c0:bit=128;v->x=arg&65535;v->w=arg>>16;break;
+            case 0x8c4:bit=256;v->y=arg&65535;v->h=arg>>16;break;
+            case 0x1d90:bit=color;v->color=arg;break;
+            case 0x1d94:if(seen!=(setup|color) || arg!=0xf0)return false;v->clear=true;break;
+            default:return false;
+            }
+            if(seen&bit)return false;
+            seen|=bit;
+            if(!(h&0x40000000))method+=4;
+        }
+    }
+    return (seen&setup)==setup && (v->clear || (v->draw_at<len && !(seen&color))) &&
+           !(v->offset&63) && v->offset<HB_LOCAL_BYTES && !(v->pitch&63) &&
+           v->pitch>=HB_SCAN_W*4 && v->pitch<=HB_LOCAL_BYTES &&
+           (uint64_t)v->pitch*(HB_SCAN_H-1)+HB_SCAN_W*4<=HB_LOCAL_BYTES-v->offset &&
+           v->w && v->h && v->x+v->w<=HB_SCAN_W && v->y+v->h<=HB_SCAN_H;
+}
+typedef struct {int32_t x,y;} Point;
+static int32_t edge(Point a,Point b,Point p){
+    return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+}
+static bool covered(Point a,Point b,Point p){
+    int32_t e=edge(a,b,p);
+    return e>0 || (e==0 && (b.y<a.y || (b.y==a.y && b.x>a.x))); /* top-left, y down */
+}
+static void pixel(TargetWrites *out,unsigned x,unsigned y,uint32_t argb){
+    out->dirty[y]|=(uint16_t)(1u<<x);be(out->rows[y]+4*x,argb);
+}
+static bool target_draw(const LocalTarget *t,const HBScene *s,TargetWrites *out,unsigned *fragments){
+    /* The shared array decoder already checked finite coordinates, opacity
+     * and vertex count. This profile further requires whole-pixel XY, Z=0,
+     * uniform color per triangle and no depth state. Coordinates are doubled
+     * to test centers exactly. Decoder bounds (256x144) fit int32 products. */
+    if(s->depth_test || s->depth_write)return false;
+    for(unsigned i=0;i<s->count;i+=3){
+        Point p[3];const uint32_t color=s->v[i].argb;
+        for(unsigned j=0;j<3;j++){
+            HBSceneVertex a=s->v[i+j];int32_t x=(int32_t)a.x,y=(int32_t)a.y;
+            if(a.argb!=color || a.z!=0 || a.x!=(float)x || a.y!=(float)y)return false;
+            p[j]=(Point){2*x,2*y};
+        }
+        int32_t area=edge(p[0],p[1],p[2]);
+        if(!area)continue;
+        if(area<0){Point swap=p[1];p[1]=p[2];p[2]=swap;}
+        for(unsigned y=t->y;y<t->y+t->h;y++)for(unsigned x=t->x;x<t->x+t->w;x++){
+            Point c={(int32_t)(2*x+1),(int32_t)(2*y+1)};
+            if(covered(p[0],p[1],c) && covered(p[1],p[2],c) && covered(p[2],p[0],c)){
+                pixel(out,x,y,color);(*fragments)++;
+            }
+        }
+    }
+    return true;
+}
 bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
     uint64_t put,get;
     if(!q || !q->bound || !out || !span(s,q->ctrl,12) || !span(s,q->base,q->size) ||
@@ -152,7 +244,24 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
         }
     }
     HBQueueFrame pending={0};size_t offset=0;bool arrays=false;unsigned index_reads=0;
-    if(used>=12 && wire[0]==0 && wire[1]==8 && wire[2]==0x1d && wire[3]==0x90){
+    LocalTarget target={0};TargetWrites staged={0};
+    bool local=used>=8 && (from_be(wire)&0x1ffc)==0x194;
+    unsigned triangles=0,fragments=0;
+    if(local){
+        if(!q->gcm || !q->local_mapped || !target_plan(wire,used,&target) ||
+           !span(s,(uint64_t)HB_LOCAL_BASE+target.offset,(HB_SCAN_H-1)*target.pitch+4*HB_SCAN_W))return false;
+        if(target.clear)
+            for(unsigned y=target.y;y<target.y+target.h;y++)
+                for(unsigned x=target.x;x<target.x+target.w;x++)pixel(&staged,x,y,target.color);
+        if(target.draw_at<used){
+            HBScene draw;
+            if(!hb_rsx_arrays(wire+target.draw_at,used-target.draw_at,s,q->mem_base,q->mem_io,q->mem_size,&draw,&index_reads) ||
+               !target_draw(&target,&draw,&staged,&fragments))return false;
+            triangles=draw.count/3;
+        }
+        offset=used;
+    }
+    if(!local && used>=12 && wire[0]==0 && wire[1]==8 && wire[2]==0x1d && wire[3]==0x90){
         if(!hb_rsx_clear(wire,12,&pending.argb))return false;
         pending.has_clear=true;offset=12;
     }
@@ -171,6 +280,22 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
     }
     /* All parsing completed: only now acknowledge GET and publish effects. */
     if(r.spent && ppu_write(s,(uint64_t)q->ctrl+4,4,put)!=PPU_OK)return false;
+    if(local){
+        /* Destination and GET were validated under one cooperative guest
+         * state; nothing can change either mapping during this commit. */
+        for(unsigned y=0;y<HB_SCAN_H;y++){
+            unsigned x=0;
+            while(x<HB_SCAN_W){
+                if(!(staged.dirty[y]&(1u<<x))){x++;continue;}
+                unsigned first=x++;
+                while(x<HB_SCAN_W && (staged.dirty[y]&(1u<<x)))x++;
+                (void)ppu_store_bytes(s,(uint64_t)HB_LOCAL_BASE+target.offset+y*target.pitch+4*first,
+                                      staged.rows[y]+4*first,4*(x-first));
+            }
+        }
+        if(target.clear){q->surface_clears++;q->surface_clear_pixels+=(uint64_t)target.w*target.h;}
+        q->surface_triangles+=triangles;q->surface_fragments+=fragments;
+    }
     *out=pending;
     if(arrays){q->array_frames++;q->vertices_fetched+=pending.scene.count;
         if(index_reads){q->indexed_frames++;q->indices_fetched+=index_reads;}}

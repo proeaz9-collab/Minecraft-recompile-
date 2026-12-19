@@ -21,6 +21,106 @@ static uint64_t display(HBRSXQueue *q,PpuState *s,HBScanout *f,unsigned op,uint6
     s->r[11]=op;s->r[3]=a;s->r[4]=b;s->r[5]=c;s->r[6]=d;s->r[7]=e;
     assert(hb_display_call(q,s,f)==rc);return s->r[3];
 }
+/* Independent addressing oracle: seed every word, including row padding.
+ * A failed late draw must roll back its valid preceding clear and geometry. */
+static const uint32_t clear_words[]={
+    0x40194,0xfeed0000,0xc0208,0x03040128,128,0x800,0x40220,1,
+    0x80200,16u<<16,9u<<16,0x808c0,0x000a0003,0x00050002,
+    0x81d90,0xffae3906,0xf0,0x40100,0};
+enum { HW_CLEAR_WORDS=sizeof clear_words/sizeof clear_words[0], GEOM=0x90000, INDX=0xa0000 };
+static const uint32_t indexed_draw[]={
+    0x41740,0xc22,0x41680,0x80000000|GEOM,0x4174c,0xc44,0x4168c,0x80000008|GEOM,
+    0x8181c,INDX,0x11,0x41808,5,0x41824,0x05000000,0x41808,0};
+static void wr(PpuState *s,uint64_t a,uint32_t v){assert(ppu_write(s,a,4,v)==PPU_OK);}
+static uint32_t seedword(uint32_t off){return TAG^off;}
+static void seed_vram(PpuState *s){for(uint32_t a=0;a<HB_LOCAL_BYTES;a+=4)wr(s,HB_LOCAL_BASE+a,seedword(a));}
+static void publish(PpuState *s,HBRSXQueue *q,const uint32_t *words,unsigned n){
+    for(unsigned i=0;i<n;i++)wr(s,q->mem_base+q->get+4*i,words[i]);
+    wr(s,q->ctrl,q->get+4*n);
+}
+static void clear_tests(PpuState *s,HBRSXQueue *q){
+    static const struct {unsigned i;uint32_t v;} bad[]={
+        {1,0xfeed0001},{3,0x03040228},{4,32},{5,HB_LOCAL_BYTES-64},{7,2},{9,15u<<16},
+        {12,0x000a000a},{13,0},{16,0xf1},{17,0x40194},{18,1},{4,UINT32_MAX}
+    };
+    seed_vram(s);const uint32_t initial=q->get;
+    for(unsigned i=0;i<sizeof bad/sizeof bad[0];i++){
+        uint32_t w[HW_CLEAR_WORDS];
+        for(unsigned n=0;n<HW_CLEAR_WORDS;n++)w[n]=clear_words[n];
+        w[bad[i].i]=bad[i].v;publish(s,q,w,HW_CLEAR_WORDS);
+        HBQueueFrame f={.has_scene=true,.scene={.count=77}};
+        assert(!hb_rsx_queue_drain(q,s,&f) && q->get==initial && rd(s,q->ctrl+4)==initial && !q->drains);
+        assert(f.has_scene && f.scene.count==77 && !q->surface_clears && !q->surface_clear_pixels);
+        for(uint32_t a=0;a<HB_LOCAL_BYTES;a+=4)assert(rd(s,HB_LOCAL_BASE+a)==seedword(a));
+    }
+    static const unsigned boxes[][4]={{0,0,1,1},{15,8,1,1},{0,8,16,1},{15,0,1,9},{0,0,16,9},{1,1,13,6}};
+    uint64_t pixels=0;
+    for(unsigned i=0;i<sizeof boxes/sizeof boxes[0];i++)for(unsigned j=0;j<3;j++){
+        seed_vram(s);uint32_t pitch=(j+1)*64,base=HB_LOCAL_BYTES-(8*pitch+64);
+        unsigned x=boxes[i][0],y=boxes[i][1],w=boxes[i][2],h=boxes[i][3];
+        uint32_t color=0xff435174u+0x10327*i+0x13052*j;
+        uint32_t cmd[HW_CLEAR_WORDS];
+        for(unsigned n=0;n<HW_CLEAR_WORDS;n++)cmd[n]=clear_words[n];
+        cmd[4]=pitch;cmd[5]=base;cmd[12]=w<<16|x;cmd[13]=h<<16|y;cmd[15]=color;
+        publish(s,q,cmd,HW_CLEAR_WORDS);
+        HBQueueFrame f={0};assert(hb_rsx_queue_drain(q,s,&f) && !f.has_clear && !f.has_scene);
+        pixels+=w*h;assert(q->surface_clear_pixels==pixels && q->surface_clears==3*i+j+1);
+        for(uint32_t a=0;a<HB_LOCAL_BYTES;a+=4){
+            uint32_t want=seedword(a);
+            if(a>=base){uint32_t row=(a-base)/pitch,col=((a-base)%pitch)/4;
+                if(row>=y && row<y+h && col>=x && col<x+w)want=color;}
+            assert(rd(s,HB_LOCAL_BASE+a)==want);
+        }
+    }
+}
+static void geometry_tests(PpuState *s,HBRSXQueue *q){
+    const uint32_t green=0x4090c0ff,red=0xc04050ff;
+    const uint32_t vertices[]={0x40800000,0x40400000,red,0x41000000,0x40400000,red,0x40800000,0x40e00000,red,
+        0x41000000,0x40e00000,green,0x41000000,0x40400000,green,0x40800000,0x40e00000,green};
+    const uint32_t indices[]={1,2,0,5,3,4}; /* indexed and not sequential */
+    for(unsigned i=0;i<sizeof vertices/4;i++)wr(s,IO+GEOM+4*i,vertices[i]);
+    for(unsigned i=0;i<6;i++)assert(ppu_write(s,IO+INDX+2*i,2,indices[i])==PPU_OK);
+    uint32_t cmd[HW_CLEAR_WORDS+sizeof indexed_draw/4];
+    for(unsigned i=0;i<HW_CLEAR_WORDS;i++)cmd[i]=clear_words[i];
+    for(unsigned i=0;i<sizeof indexed_draw/4;i++)cmd[HW_CLEAR_WORDS+i]=indexed_draw[i];
+    unsigned n=sizeof cmd/4;
+    seed_vram(s);const uint32_t begin=q->get;
+    uint64_t old_clears=q->surface_clears,old_pixels=q->surface_clear_pixels;
+    for(unsigned fault=0;fault<7;fault++){
+        unsigned len=n;
+        if(fault==0)len--; /* final END header without data */
+        if(fault==1)wr(s,IO+GEOM+4*16,0x40e80000); /* fractional y late in triangle 2 */
+        if(fault==2)wr(s,IO+GEOM+4*17,red); /* non-flat late triangle color */
+        if(fault==3)assert(ppu_write(s,IO+INDX+10,2,HB_SCENE_MAX_VERTICES)==PPU_OK);
+        if(fault==4)cmd[HW_CLEAR_WORDS+9]=N-2; /* second index would escape main IO */
+        if(fault==5)cmd[HW_CLEAR_WORDS+3]=0x80000000|N;
+        if(fault==6)cmd[n-1]=5; /* surplus BEGIN instead of END */
+        publish(s,q,cmd,len);
+        HBQueueFrame f={.has_clear=true,.argb=TAG};
+        assert(!hb_rsx_queue_drain(q,s,&f) && q->get==begin && rd(s,q->ctrl+4)==begin);
+        assert(f.has_clear && f.argb==TAG && q->surface_clears==old_clears && q->surface_clear_pixels==old_pixels &&
+               q->surface_triangles==0 && q->surface_fragments==0);
+        for(uint32_t a=0;a<HB_LOCAL_BYTES;a+=4)assert(rd(s,HB_LOCAL_BASE+a)==seedword(a));
+        wr(s,IO+GEOM+4*16,vertices[16]);wr(s,IO+GEOM+4*17,vertices[17]);
+        assert(ppu_write(s,IO+INDX+10,2,indices[5])==PPU_OK);
+        cmd[HW_CLEAR_WORDS+9]=indexed_draw[9];cmd[HW_CLEAR_WORDS+3]=indexed_draw[3];cmd[n-1]=0;
+    }
+    publish(s,q,cmd,n);
+    HBQueueFrame f={.has_clear=true};assert(hb_rsx_queue_drain(q,s,&f) && !f.has_clear && !f.has_scene);
+    assert(q->get==begin+4*n && q->surface_clears==old_clears+1);
+    assert(q->surface_clear_pixels==old_pixels+50 && q->surface_triangles==2 && q->surface_fragments==16);
+    for(uint32_t a=0;a<HB_LOCAL_BYTES;a+=4){
+        uint32_t want=seedword(a);
+        if(a>=0x800){
+            unsigned row=(a-0x800)/128,col=((a-0x800)%128)/4;
+            if(col>=3 && col<13 && row>=2 && row<7)want=0xffae3906;
+            if(col>=4 && col<8 && row>=3 && row<7)want=col+row<10?0xffc04050:0xff4090c0;
+        }
+        assert(rd(s,HB_LOCAL_BASE+a)==want);
+    }
+    /* Exactly one half-open owner even when both triangles share the full
+     * diagonal: total 16 passed fragments, no seam or double-count. */
+}
 int main(void){
     PpuState s={0},other={0};HBRSXQueue q={0},fresh={0};
     seed(&s);seed(&other);unsigned original=s.count;
@@ -86,6 +186,8 @@ int main(void){
     assert(img.valid && img.id==2 && img.argb[16*9-1]==TAG && q.flips==1);
     assert(!display(&q,&s,&img,HB_GCM_ACTIVE,OUT+8,0,0,0,0,PPU_OK) && rd(&s,OUT+8)==0x02000000);
     assert(display(&q,&s,&img,HB_GCM_ACTIVE,READONLY,0,0,0,0,PPU_OK)==BAD);
+    clear_tests(&s,&q);geometry_tests(&s,&q);
     ppu_drop(&other);ppu_drop(&s);
     puts("GCM bootstrap: context/control layout, aperture endpoints, invalid sizes, alias/collision rollback and independent sessions passed.");
+    puts("Local target: 12 clear/7 draw rollback cases, 18 VRAM endpoint clears, indexed coverage and pitch passed.");
 }
