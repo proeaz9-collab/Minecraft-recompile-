@@ -1,0 +1,9 @@
+/build/
+__pycache__/
+*.pyc
+*.ipa
+*.elf
+*.iso
+*.pkg
+*.self
+EBOOT.BIN

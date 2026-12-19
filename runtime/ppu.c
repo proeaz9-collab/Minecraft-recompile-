@@ -1,0 +1,40 @@
+#include "ppu.h"
+#include <stdlib.h>
+#include <string.h>
+int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t *data,size_t n) {
+  uint64_t end=(uint64_t)base+size;
+  if(!s||!size||end>UINT64_C(0x100000000)||n>size||(n&&!data)||s->count>=PPU_SEG_MAX||
+     (flags & ~7u)||((flags & (PPU_W|PPU_X))==(PPU_W|PPU_X))) return PPU_MEMORY;
+  for(unsigned i=0;i<s->count;i++){
+    PpuRegion r=s->regions[i];
+    if(base<(uint64_t)r.base+r.size && r.base<end) return PPU_MEMORY;
+  }
+  uint8_t *p=calloc(size,1);
+  if(!p) return PPU_ALLOC;
+  if(n) memcpy(p,data,n);
+  s->regions[s->count++]=(PpuRegion){base,size,flags,p};
+  return PPU_OK;
+}
+void ppu_drop(PpuState *s){
+  if(s){while(s->count)free(s->regions[--s->count].bytes);}
+}
+static uint8_t *locate(PpuState *s,uint64_t ea,unsigned n,unsigned access) {
+  if(!s||ea>UINT32_MAX||(n!=1&&n!=2&&n!=4&&n!=8)) return NULL;
+  for(unsigned i=0;i<s->count;i++) {
+    PpuRegion *r=&s->regions[i];
+    if((r->flags & access)==access && ea>=r->base && ea+n<=(uint64_t)r->base+r->size)
+      return r->bytes+(size_t)(ea-r->base);
+  }
+  return NULL;
+}
+int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
+  uint8_t *p=locate(s,ea,n,PPU_R); if(!p||!out)return PPU_MEMORY;
+  uint64_t v=0;
+  for(unsigned i=0;i<n;i++) v=(v<<8)|p[i];
+  *out=v; return PPU_OK;
+}
+int ppu_write(PpuState *s,uint64_t ea,unsigned n,uint64_t v) {
+  uint8_t *p=locate(s,ea,n,PPU_W); if(!p)return PPU_MEMORY;
+  for(unsigned i=n;i;i--){p[i-1]=(uint8_t)v;v>>=8;}
+  return PPU_OK;
+}

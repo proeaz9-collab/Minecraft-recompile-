@@ -1,0 +1,78 @@
+"""Source-and-run tests: only synthetic programs authored here."""
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'examples'),str(ROOT/'tools')]
+from make_demo import fixture
+from ppu_aot import generate, InputError
+
+def d(op,rt,ra,imm):return op<<26|rt<<21|ra<<16|(imm&65535)
+def xo(dst,a,b,x,rc=0):return 31<<26|dst<<21|a<<16|b<<11|x<<1|rc
+BLR=0x4e800020
+class PpuTests(unittest.TestCase):
+    def run_guest(self,elf,budget=10000,hook='NULL'):
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); (t/'guest.c').write_text(generate(elf))
+            host='#include "ppu.h"\n#include <stdio.h>\n#include <inttypes.h>\n'
+            if hook!='NULL':host+='static int hook(PpuState *s,void *ctx){(void)ctx;s->r[3]+=s->r[11];return 0;}\n'
+            host+=('int main(void){uint64_t r=0;int rc=ppu_guest_run(%d,&r,%s,NULL);'
+                   'printf("%%d %%" PRIu64 "\\n",rc,r);return 0;}'%(budget,hook))
+            (t/'main.c').write_text(host)
+            subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
+                           '-I',str(ROOT/'runtime'),str(t/'guest.c'),str(ROOT/'runtime/ppu.c'),
+                           str(t/'main.c'),'-o',str(t/'host')],check=True)
+            return tuple(map(int,subprocess.check_output([str(t/'host')]).split()))
+    def test_demo(self):self.assertEqual(self.run_guest(fixture()),(0,42))
+    def test_descriptor_toc(self):
+        self.assertEqual(self.run_guest(fixture([d(14,3,2,7),BLR],descriptor=True)),(0,0x20007))
+    def test_bounds_and_bss(self):
+        self.assertEqual(self.run_guest(fixture([d(15,4,0,2),d(32,3,4,60),BLR])),(0,0))
+        self.assertEqual(self.run_guest(fixture([d(15,4,0,2),d(32,3,4,62),BLR]))[0],3)
+    def test_permissions(self):
+        self.assertEqual(self.run_guest(fixture([d(15,4,0,1),d(36,3,4,0),BLR]))[0],3)
+    def test_budget(self):
+        self.assertEqual(self.run_guest(fixture([0x48000000]),11),(1,0))
+        self.assertEqual(self.run_guest(fixture([d(14,3,0,-1),BLR]),2),(0,2**64-1))
+    def test_lr_call_return(self):
+        # save caller LR in r9, bl the add-one routine, restore LR, return.
+        words=[xo(9,8,0,339),d(14,3,0,41),0x4800000d,xo(9,8,0,467),BLR,d(14,3,3,1),BLR]
+        self.assertEqual(self.run_guest(fixture(words)),(0,42))
+    def test_ctr_loop(self):
+        self.assertEqual(self.run_guest(fixture([d(14,4,0,3),xo(4,9,0,467),d(14,3,3,2),0x4200fffc,BLR])),(0,6))
+    def test_signed_compare_indexed_cr(self):
+        # cmpdi cr1,r3,0; blt cr1,+8 skips clearing r3.
+        words=[d(14,3,0,-2),0x2ca30000,0x41840008,d(14,3,0,0),BLR]
+        self.assertEqual(self.run_guest(fixture(words)),(0,2**64-2))
+    def test_64bit_endian(self):
+        words=[d(15,4,0,2),d(58,3,4,0),d(62,3,4,8),d(42,3,4,8),BLR]
+        self.assertEqual(self.run_guest(fixture(words,bytes.fromhex('8001020304050607'))),(0,2**64-32767))
+    def test_syscall(self):
+        elf=fixture([d(14,3,0,32),d(14,11,0,10),0x44000002,BLR])
+        self.assertEqual(self.run_guest(elf)[0],5)
+        self.assertEqual(self.run_guest(elf,hook='hook'),(0,42))
+    def test_unsupported_and_bad_branch(self):
+        for words in ([0xffffffff],[0x4800f000],[d(58,3,2,1)]):
+            with self.subTest(words=words),self.assertRaises(InputError):generate(fixture(words))
+    def test_non_elf(self):
+        for v in (b'',b'SCE\0'+bytes(100),b'\x7fELF'+bytes(100),fixture()[:100]):
+            with self.subTest(size=len(v)),self.assertRaises(InputError):generate(v)
+    def test_invalid_segments(self):
+        for off,fmt,v in [(64+4,'I',7),(120+16,'Q',0x10000),(120+16,'Q',2**32),
+                           (120+32,'Q',20000),(120,'I',2),(64+48,'Q',511)]:
+            x=bytearray(fixture());struct.pack_into('>'+fmt,x,off,v)
+            with self.subTest(off=off),self.assertRaises(InputError):generate(x)
+    def test_real_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            elf=Path(tmp)/'demo.elf'; c=Path(tmp)/'demo.c'
+            subprocess.run([sys.executable,str(ROOT/'examples/make_demo.py'),str(elf)],check=True)
+            sub=[sys.executable,str(ROOT/'tools/ppu_aot.py'),str(elf),'-o',str(c)]
+            subprocess.run(sub,check=True);before=c.read_bytes();self.assertIn(b'ppu_demo_run',before)
+            elf.write_bytes(b'not ELF')
+            failed=subprocess.run(sub,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            self.assertNotEqual(failed.returncode,0);self.assertEqual(c.read_bytes(),before)
+if __name__=='__main__':unittest.main()
