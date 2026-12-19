@@ -14,9 +14,10 @@ case "${1:-}" in
     clz) fixture=examples/clz_guest.c; label="count leading zeros" ;;
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     divide) fixture=examples/divide_guest.c; label="signed and unsigned integer division" ;;
+    vmx-strip) fixture=examples/vmx_strip_guest.c; label="VMX saturating RGBA strip filter" ;;
     timeline) fixture=examples/psl1ght_timeline_guest.c; label="signed 64-bit timeline conversion" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|single-float|fused|timeline|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|single-float|fused|vmx-strip|timeline|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -28,6 +29,7 @@ qemu="${QEMU_PPC64:-qemu-ppc64}"
 contract=off
 extra=()
 if [[ "${1:-}" == timeline ]];then extra=(-DHB_TIMELINE_REFERENCE);fi
+if [[ "${1:-}" == vmx-strip ]];then extra=(-maltivec);fi
 if [[ "${1:-}" == fused || "${1:-}" == single-float ]];then contract=fast;fi
 "$clang" --target=powerpc64-linux-gnu -mabi=elfv2 -mcpu=970 -ffreestanding -O1 -g0 \
     -ffp-contract="$contract" -fno-addrsig -fno-stack-protector -fno-pie \
@@ -72,7 +74,16 @@ fi
 if [[ "${1:-}" == timeline ]];then
     for op in fctid fctidz;do grep -Eq "^[[:space:]]*$op[[:space:]]" "$d/guest.s";done
 fi
-"$as" -a64 -o "$d/guest.o" "$d/guest.s"
+if [[ "${1:-}" == vmx-strip ]];then
+    for op in lvx stvx vaddubs vsububs vavgub vand vandc vor vxor vsel mfvscr mtvscr;do
+        grep -Eq "^[[:space:]]*$op[[:space:]]" "$d/guest.s" || { echo "missing VMX opcode: $op" >&2; exit 1; }
+    done
+fi
+if [[ "${1:-}" == vmx-strip ]];then
+    "$as" -a64 -mcell -o "$d/guest.o" "$d/guest.s"
+else
+    "$as" -a64 -o "$d/guest.o" "$d/guest.s"
+fi
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"
 python3 -B tools/ppu_aot.py "$d/guest.elf" -o "$d/guest.c"
 "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -Iruntime \

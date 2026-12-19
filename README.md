@@ -84,8 +84,8 @@ divide; comparisons (`fcmpu`); bit-preserving copies and signs; binary32
 and binary64 memory transfers and single-precision rounding; signed
 integer-word truncation and signed 64-bit integer-to-double conversion.
 It assumes the host’s normal IEEE rounding and does not model guest FPSCR
-updates, traps, other rounding modes, floating record forms, SIMD, or
-NaN payload propagation. Do not compile the host with fast-math.
+updates, traps, other rounding modes, floating record forms, vector floating-point,
+or NaN payload propagation. Do not compile the host with fast-math.
 
 With Clang, GNU PowerPC64 binutils and QEMU user-mode, run
 `bash examples/test_fpu_guest.sh`. The ordinary C fixture is compiled to
@@ -131,6 +131,24 @@ also compiles the original read-only timeline reader with public PSL1GHT
 stubs and verifies that the resulting integer actually selects the correct
 cue through open/read/seek/close, including short and missing resources.
 See [Power ISA, floating-point conversion](https://powerpc.dev/general/PowerISA_203_Final_Public.pdf#page=143).
+
+### Bounded VMX unsigned-byte strip filter
+
+The PPE can load/store 16-byte vector registers in big-endian lane order,
+combine byte masks with logical ops or `vsel`, clamp unsigned
+additions/subtractions, and take rounded
+unsigned byte averages. Indexed vector accesses round the effective address
+down to a 16-byte boundary and still require a complete readable or writable
+guest region. Saturation sticks until cleared by `mtvscr`; `mfvscr` exposes
+the SAT and NJ bits. No vector floating-point, VSX, or general VMX/AltiVec
+coverage is claimed.
+
+`bash examples/test_ppu_reference.sh vmx-strip` builds an original RGBA
+filter and compares it against independent PowerPC execution. The real
+PSL1GHT build in `examples/test_psl1ght.sh` also reads two strip pairs through
+the public filesystem stubs and verifies changed source bytes, untouched
+neighboring memory and descriptor cleanup. See the [AltiVec Programming
+Environments Manual](https://www.nxp.com/docs/en/reference-manual/ALTIVECPOWERISAPEM.pdf).
 
 ### Cooperative PPU atomics
 

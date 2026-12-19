@@ -46,6 +46,21 @@ sha256sum -c unchanged
     "$root/examples/psl1ght_timeline_probe.c" -lm -o timeline
 hb_abi_run ./timeline
 
+# The real CRT and sys_fs stubs also load a guest-owned VMX strip resource.
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -maltivec -O1 -ffreestanding \
+    -fno-addrsig -fno-stack-protector -fno-pic -DHB_VMX_RESOURCE -Dguest_entry=_initialize \
+    -S "$root/examples/vmx_strip_guest.c" -o vmx_strip.s
+"$as" -a64 -mcell vmx_strip.s -o vmx_strip.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o vmx_strip.o stubs.o meta.o -o vmx_strip.elf
+./postlink vmx_strip.elf
+sha256sum vmx_strip.elf > unchanged
+python3 -B "$root/tools/ppu_aot.py" vmx_strip.elf --entry-format opd32 --bind-sysfs -o vmx_strip.c
+sha256sum -c unchanged
+"${HB_ABI_TEST_CC:-${CC:-cc}}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
+    vmx_strip.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf}.c \
+    "$root/examples/psl1ght_vmx_probe.c" -o vmx_strip
+hb_abi_run ./vmx_strip
+
 # Same real CRT/ld/postlink, now two upstream stub libraries. No graphics
 # private ABI or synthetic syscall in the original guest.
 cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" -I"$sdk/ppu/sprx/libgcm_sys" "$sdk/ppu/sprx/common/exports.S" gcm.s

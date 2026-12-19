@@ -113,6 +113,22 @@ class PpuTests(unittest.TestCase):
             with self.assertRaisesRegex(InputError,'reserved dcbz'):
                 generate(fixture([invalid,BLR],data))
 
+    def test_vmx_align_down_and_vscr_layout(self):
+        data=bytes(range(16))+bytes([0xff])*16
+        # RA=0 ignores the nonzero r0; both effective addresses are unaligned.
+        program=[d(14,0,0,16),d(15,4,0,2),d(14,4,4,7),xo(1,0,4,103),
+                 d(14,5,4,24),xo(1,0,5,231),d(14,5,5,-15),d(58,3,5,0),BLR]
+        self.assertEqual(self.run_guest(fixture(program,data)),
+                         (0,int.from_bytes(data[:8],'big')))
+        # Write all bits; only defined NJ/SAT may survive in the low word of v2.
+        mtvscr=(4<<26)|(1<<11)|1604; mfvscr=(4<<26)|(2<<21)|1540
+        state=[d(15,4,0,2),xo(1,0,4,103),mtvscr,mfvscr,xo(2,0,4,231)]
+        self.assertEqual(self.run_guest(fixture(state+[d(58,3,4,0),BLR],bytes([255])*16)),(0,0))
+        self.assertEqual(self.run_guest(fixture(state+[d(58,3,4,8),BLR],bytes([255])*16)),(0,0x10001))
+        for ins in (mtvscr|(1<<21),mfvscr|(1<<11),(4<<26)|2047):
+            with self.assertRaisesRegex(InputError,'VMX'):
+                generate(fixture([ins,BLR]))
+
     def test_condition_logic_aliasing_routing_and_reserved_fields(self):
         def xl(t,a,b,x,tail=0):return 19<<26|t<<21|a<<16|b<<11|x<<1|tail
         cmp0=0x2c040002
@@ -435,6 +451,37 @@ class PpuTests(unittest.TestCase):
             failed=subprocess.run(sub,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             self.assertNotEqual(failed.returncode,0);self.assertEqual(c.read_bytes(),before)
 class CellIntegration(unittest.TestCase):
+    def test_vmx_memory_requires_a_whole_region_and_invalidates_reservations(self):
+        host=r"""
+#include "ppu.h"
+#include <assert.h>
+#include <string.h>
+int main(void) {
+    PpuState cpu={0}; uint8_t sample[16]; uint64_t observed;
+    memset(sample,0x42,sizeof sample);
+    assert(ppu_map(&cpu,0x2000,8,PPU_R|PPU_W,sample,8)==PPU_OK);
+    assert(ppu_map(&cpu,0x2008,8,PPU_R,sample+8,8)==PPU_OK);
+    memset(cpu.v[3],0xab,16);
+    assert(ppu_load_reserve(&cpu,0x2000,4,&observed)==PPU_OK);
+    assert(ppu_vmx_load(&cpu,0x2007,3)==PPU_MEMORY);
+    for(unsigned i=0;i<16;i++)assert(cpu.v[3][i]==0xab);
+    assert(ppu_vmx_store(&cpu,0x2007,3)==PPU_MEMORY && cpu.reservation_width==4);
+    assert(ppu_read(&cpu,0x2000,8,&observed)==PPU_OK && observed==UINT64_C(0x4242424242424242));
+    assert(ppu_read(&cpu,0x2008,8,&observed)==PPU_OK && observed==UINT64_C(0x4242424242424242));
+    assert(ppu_map(&cpu,0x2080,32,PPU_R|PPU_W,sample,16)==PPU_OK);
+    assert(ppu_load_reserve(&cpu,0x2080,4,&observed)==PPU_OK);
+    assert(ppu_vmx_store(&cpu,0x209f,3)==PPU_OK && cpu.reservation_width==0);
+    assert(ppu_vmx_load(&cpu,0x2097,1)==PPU_OK && !memcmp(cpu.v[1],cpu.v[3],16));
+    assert(ppu_vmx_load(&cpu,UINT64_C(0x100002090),1)==PPU_MEMORY);
+    ppu_drop(&cpu);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); (t/'host.c').write_text(host)
+            subprocess.run([*CC,'-std=c11','-Wall','-Wextra','-Werror','-pedantic','-I',str(ROOT/'runtime'),
+                            str(ROOT/'runtime/ppu.c'),str(t/'host.c'),'-o',str(t/'probe')],check=True)
+            subprocess.run([*HOST_RUNNER,str(t/'probe')],check=True)
     def test_cache_zero_failed_store_leaves_memory_and_reservation_untouched(self):
         host=r"""
 #include "ppu.h"

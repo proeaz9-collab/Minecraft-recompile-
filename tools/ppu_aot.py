@@ -225,6 +225,15 @@ def translate(pc,w):
             if width==4:body+=f'{ft}=ppu_fbits(ppu_f32((uint32_t){ft}));'
         if update:body+=f'{a}=ea;'
         return straight(body)
+    if op==4:
+        vx=w&2047
+        byte={512:'ADDS',1536:'SUBS',1026:'AVG',1028:'AND',1092:'ANDC',1156:'OR',1220:'XOR'}
+        if vx in byte:
+            return straight(f'ppu_vmx_byte(s,{rt},{ra},{rb},PPU_VMX_{byte[vx]});')
+        if (w&63)==42:return straight(f'ppu_vmx_select(s,{rt},{ra},{rb},{(w>>6)&31});')
+        if vx==1540 and not (ra or rb):return straight(f'ppu_vmx_mfvscr(s,{rt});')
+        if vx==1604 and not (rt or ra):return straight(f'ppu_vmx_mtvscr(s,{rb});')
+        fail('unsupported VMX instruction or reserved fields')
     if 48<=op<=55:
         return fp_memory(8 if op&2 else 4,bool(op&4),bool(op&1),f'{z}+{u64(signed(imm,16))}')
     if op in (59,63):
@@ -298,6 +307,9 @@ def translate(pc,w):
         xo9=xo&511
         if w in (0x7c0004ac,0x7c2004ac,0x7c0006ac):
             return straight('/* serial, single-PPE memory model */')
+        if xo in (103,231) and not rc:
+            name='load' if xo==103 else 'store'
+            return straight(f'if(ppu_vmx_{name}(s,{z}+{b},{rt}))return PPU_MEMORY;')
         if xo==1014: # PPE dcbz; alternate/reserved cache-zero forms are not accepted.
             if rt or rc:fail('reserved dcbz fields')
             return straight(f'if(ppu_zero_cache_block(s,{z}+{b}))return PPU_MEMORY;')
@@ -564,6 +576,7 @@ def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(
     if any('word_rotate(' in b for b in compiled.values()):out.insert(1,WORD_ROTATE)
     if any('rotate64(' in b for b in compiled.values()):out.insert(1,ROTATE64)
     if any('s->f[' in b for b in compiled.values()):out.insert(1,'#include "ppu_fpu.h"')
+    if any('ppu_vmx_' in b for b in compiled.values()):out.insert(1,'#include "ppu_vmx.h"')
     return '\n'.join(out)
 
 def main():

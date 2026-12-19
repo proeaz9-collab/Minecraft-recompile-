@@ -8,13 +8,16 @@ enum { PPU_X=1, PPU_W=2, PPU_R=4, PPU_SEG_MAX=64 };
 typedef struct { uint32_t base, size; unsigned flags; uint8_t *bytes; unsigned lv2_heap; } PpuRegion;
 typedef struct {
   uint64_t r[32], f[32], lr, ctr, pc, xer;
-  uint32_t cr, reservation_address; unsigned reservation_width, count; PpuRegion regions[PPU_SEG_MAX];
+  uint8_t v[32][16]; /* Big-endian architectural byte order, not host SIMD order. */
+  uint32_t vscr, cr, reservation_address; unsigned reservation_width, count; PpuRegion regions[PPU_SEG_MAX];
   PpuSpuGroups spu_groups;
 } PpuState;
 int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t *data,size_t n);
 void ppu_drop(PpuState *s);
 int ppu_read(PpuState *s,uint64_t address,unsigned width,uint64_t *value);
 int ppu_store_bytes(PpuState *s,uint64_t address,const void *src,size_t n);
+int ppu_vmx_load(PpuState *s,uint64_t address,unsigned reg);
+int ppu_vmx_store(PpuState *s,uint64_t address,unsigned reg);
 /* Cacheable PPE memory only: zero the containing 128-byte block. */
 int ppu_zero_cache_block(PpuState *s,uint64_t address);
 int ppu_writable(PpuState *s,uint64_t address,unsigned width);

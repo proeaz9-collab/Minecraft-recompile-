@@ -23,14 +23,18 @@ void ppu_drop(PpuState *s){
     s->spu_groups=(PpuSpuGroups){0};
   }
 }
-static uint8_t *locate(PpuState *s,uint64_t ea,unsigned n,unsigned access) {
-  if(!s||ea>UINT32_MAX||(n!=1&&n!=2&&n!=4&&n!=8)) return NULL;
+static uint8_t *locate_range(PpuState *s,uint64_t ea,size_t n,unsigned access) {
+  if(!s||!n||ea>UINT32_MAX||n>UINT64_C(0x100000000)-ea) return NULL;
   for(unsigned i=0;i<s->count;i++) {
     PpuRegion *r=&s->regions[i];
     if((r->flags & access)==access && ea>=r->base && ea+n<=(uint64_t)r->base+r->size)
       return r->bytes+(size_t)(ea-r->base);
   }
   return NULL;
+}
+static uint8_t *locate(PpuState *s,uint64_t ea,unsigned n,unsigned access) {
+  if(n!=1&&n!=2&&n!=4&&n!=8)return NULL;
+  return locate_range(s,ea,n,access);
 }
 int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
   uint8_t *p=locate(s,ea,n,PPU_R); if(!p||!out)return PPU_MEMORY;
@@ -39,16 +43,23 @@ int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
   *out=v; return PPU_OK;
 }
 int ppu_store_bytes(PpuState *s,uint64_t address,const void *src,size_t n) {
-  if(!s || !src || !n || address>UINT32_MAX || n>UINT64_C(0x100000000)-address) return PPU_MEMORY;
-  for(unsigned i=0;i<s->count;i++) {
-    PpuRegion *r=&s->regions[i];
-    if((r->flags&PPU_W) && address>=r->base && address+n<=(uint64_t)r->base+r->size) {
-      ppu_invalidate_reservation(s,address,n);
-      memcpy(r->bytes+(size_t)(address-r->base),src,n);
-      return PPU_OK;
-    }
-  }
-  return PPU_MEMORY;
+  uint8_t *p=locate_range(s,address,n,PPU_W);
+  if(!p||!src)return PPU_MEMORY;
+  ppu_invalidate_reservation(s,address,n);
+  memcpy(p,src,n);
+  return PPU_OK;
+}
+int ppu_vmx_load(PpuState *s,uint64_t address,unsigned reg) {
+  if(reg>=32)return PPU_BAD_PC;
+  const uint8_t *p=locate_range(s,address&~UINT64_C(15),16,PPU_R);
+  if(!p)return PPU_MEMORY;
+  memcpy(s->v[reg],p,16);
+  return PPU_OK;
+}
+int ppu_vmx_store(PpuState *s,uint64_t address,unsigned reg) {
+  if(!s)return PPU_MEMORY;
+  if(reg>=32)return PPU_BAD_PC;
+  return ppu_store_bytes(s,address&~UINT64_C(15),s->v[reg],16);
 }
 int ppu_zero_cache_block(PpuState *s,uint64_t address) {
   static const uint8_t zeros[PPE_CACHE_BLOCK]={0};
