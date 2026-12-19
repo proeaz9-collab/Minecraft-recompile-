@@ -224,6 +224,20 @@ the staged ELF and requires that identity in the same process's per-flip
 evidence. Only Xcode can execute the actual Simulator/Metal phase; even that
 is not a physical iPhone test.
 
+The device build verifies the actual unsigned IPA before saving it. On Linux
+or macOS, the same offline check can inspect an existing HomebrewAOT package:
+
+```bash
+python3 -B ios/verify_unsigned_ipa.py build/ios/HomebrewAOT-unsigned.ipa
+# If built with HB_SCANOUT_INPUT_ELF, also supply the original scanout ELF:
+python3 -B ios/verify_unsigned_ipa.py build/scanout-ios/HomebrewAOT-unsigned.ipa \
+  --scanout-elf "$out/scanout.elf"
+```
+
+This checks ZIP integrity, the iPhoneOS ARM64 Mach-O, unsigned status, minimum
+iOS agreement and (for scanout) the exact source ELF's identity without
+packaging the ELF. It does not sign, install or run the app.
+
 **Local NV4097 target-0 experiment.** A separate narrow decoder can clear
 and rasterize opaque, flat-color, pretransformed guest array triangles into
 a 16×9 pitched local surface. All fragments are planned before a byte is

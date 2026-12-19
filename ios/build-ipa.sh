@@ -210,6 +210,10 @@ if codesign -d "$app/HomebrewAOT" >/dev/null 2>&1; then codesign --remove-signat
 if codesign -d "$app/HomebrewAOT" >/dev/null 2>&1; then echo 'Unexpected signature' >&2; exit 1; fi
 [[ "$(xcrun lipo -archs "$app/HomebrewAOT")" == arm64 ]]
 (cd "$tmp" && /usr/bin/zip -qr HomebrewAOT-unsigned.ipa Payload)
-unzip -tq "$tmp/HomebrewAOT-unsigned.ipa"
+if [[ -n "$scanout_source" ]];then
+    python3 -B ios/verify_unsigned_ipa.py "$tmp/HomebrewAOT-unsigned.ipa" --scanout-elf "$elf"
+else
+    python3 -B ios/verify_unsigned_ipa.py "$tmp/HomebrewAOT-unsigned.ipa"
+fi
 mv "$tmp/HomebrewAOT-unsigned.ipa" "$out/HomebrewAOT-unsigned.ipa"
 echo "Unsigned iOS device artifact: $out/HomebrewAOT-unsigned.ipa"
