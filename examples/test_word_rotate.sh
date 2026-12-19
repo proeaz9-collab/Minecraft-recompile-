@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Compare every 64-bit result and complete CR to an independent PPC CPU.
+set -euo pipefail
+cd "$(dirname "$0")/.."; d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+as="${PPC_AS:-powerpc64-linux-gnu-as}"; ld="${PPC_LD:-powerpc64-linux-gnu-ld}"; qemu="${QEMU_PPC64:-qemu-ppc64}"
+n="$(python3 examples/make_word_rotate_reference.py "$d/suite.s")"
+"$as" -a64 -o "$d/g.o" "$d/suite.s"; "$ld" -static -e rotate_suite "$d/g.o" -o "$d/g.elf"
+python3 -B tools/ppu_aot.py "$d/g.elf" -o "$d/g.c"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I runtime runtime/ppu.c "$d/g.c" examples/word_rotate_dump.c -o "$d/aot"
+"$d/aot" "$n" > "$d/aot.bin"
+# Reference-only adapter with Linux stdout/exit syscalls, not sent to the AOT.
+cat > "$d/ref.s" <<ASM
+.abiversion 2
+.text
+.globl ref_entry
+ref_entry:
+    bl rotate_suite
+    mr 4,3
+    li 3,1
+    li 5,$n
+    li 0,4
+    sc
+    cmpdi 3,$n
+    bne fail
+    li 3,0
+    b exit_ref
+fail: li 3,1
+exit_ref: li 0,1
+    sc
+.section .note.GNU-stack,"",@progbits
+ASM
+"$as" -a64 "$d/ref.s" -o "$d/ref.o"; "$ld" -static -e ref_entry "$d/ref.o" "$d/g.o" -o "$d/ref.elf"
+"$qemu" "$d/ref.elf" > "$d/cpu.bin"
+test "$(wc -c < "$d/cpu.bin")" -eq "$n"
+cmp "$d/cpu.bin" "$d/aot.bin"
+echo "$((n/16)) full-width register and CR pairs match QEMU for word rotate/mask/insert."

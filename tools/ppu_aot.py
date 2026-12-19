@@ -214,6 +214,16 @@ def translate(pc,w):
         sym={24:'|',25:'|',26:'^',27:'^',28:'&',29:'&'}[op]
         v=imm << (16 if op&1 else 0)
         return straight(f'{a}={t}{sym}{u64(v)};'+(cr0(a) if op>=28 else ''))
+    if op in (20,21,23):
+        # In 64-bit mode Power rotates a *duplicated* low word and uses
+        # a 64-bit mask at bit positions 32+MB and 32+ME. A wrapping mask
+        # can therefore include high GPR bits; do not truncate the result.
+        mb,me=(w>>6)&31,(w>>1)&31
+        mask=u64(power_mask(64,32+mb,32+me))
+        sh=f'(unsigned)({b}&31)' if op==23 else str(rb)
+        expr=f'word_rotate({t},{sh})&{mask}'
+        if op==20:expr=f'({a}&~{mask})|({expr})'
+        return straight(f'{a}={expr};'+(cr0(a) if rc else ''))
     if op==30:
         # MD/MDS bit offsets use the Power ISA numbering: bit zero is the MSB.
         maskpos=((w>>6)&31)|((w&32))
@@ -339,6 +349,10 @@ static inline void set_cr(PpuState *s,unsigned field,uint64_t a,uint64_t b,unsig
 ROTATE64 = """static inline uint64_t rotate64(uint64_t x,unsigned n){
  return (x<<n)|(x>>((64-n)&63));
 }"""
+WORD_ROTATE = """static inline uint64_t word_rotate(uint64_t x,unsigned n){
+ uint32_t w=(uint32_t)x, r=(uint32_t)((w<<n)|(w>>((32-n)&31)));
+ return ((uint64_t)r<<32)|r;
+}"""
 SIGN_EXTEND = """static inline uint64_t sign_extend(uint64_t x,unsigned n){
  uint64_t bias=UINT64_C(1)<<(n-1), mask=(bias<<1)-1;
  return ((x&mask)^bias)-bias;
@@ -404,6 +418,7 @@ def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(
         out[0]=PROLOGUE.split('static inline')[0]
     if any('sign_extend(' in b for b in compiled.values()):out.insert(1,SIGN_EXTEND)
     if any('add_flags(' in b for b in compiled.values()):out.insert(1,ADD_FLAGS)
+    if any('word_rotate(' in b for b in compiled.values()):out.insert(1,WORD_ROTATE)
     if any('rotate64(' in b for b in compiled.values()):out.insert(1,ROTATE64)
     if any('s->f[' in b for b in compiled.values()):out.insert(1,'#include "ppu_fpu.h"')
     return '\n'.join(out)

@@ -180,3 +180,14 @@ failed output writes, isolation and disconnect. Public ABI references:
 [PSL1GHT sys_io module](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/config.h),
 [function IDs](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libio/exports.h),
 [pad data layout](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h).
+
+### Word rotate and mask
+
+The PPU AOT supports the word mask, insert and register-count forms
+(`rlwinm`, `rlwimi`, `rlwnm`) and their record forms. This covers common compiler
+output such as `slwi`. In 64-bit mode a wrapping word mask is not equivalent to
+truncating the result to 32 bits. `bash examples/test_word_rotate.sh` compares
+the full register and condition register in 144 independent assembled cases
+against QEMU. `bash examples/test_ppu_reference.sh rotword` compiles original
+C and compares its translated output with independent
+PowerPC execution under QEMU, not physical hardware.

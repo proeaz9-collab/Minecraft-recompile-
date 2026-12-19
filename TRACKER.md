@@ -4,7 +4,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 | Area | Implemented in this checkpoint | Open work |
 |---|---|---|
-| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor, ELFv2 global entry or explicit compact OPD32 descriptor; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), multithreaded memory ordering, full FPU/VMX, complete ABI, PRX/TLS and imports |
+| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor, ELFv2 global entry or explicit compact OPD32 descriptor; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension, word and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), multithreaded memory ordering, full FPU/VMX, complete ABI, PRX/TLS and imports |
 | Scalar PPU floating point | Binary64 arithmetic, unordered compare and CR fields, sign/bit moves, binary32 and 64-bit guest memory, limited conversion, including 32-bit truncation via stfiwx | FPSCR, guest rounding/traps/record forms, scalar single-precision arithmetic, SIMD and PS3 exception fidelity |
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
@@ -18,7 +18,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 30 PPU regression cases plus 4 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 31 PPU regression cases plus 4 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -116,8 +116,25 @@ multi-controller enumeration, rumble, pressure/sensors or hardware verification.
 [OPD32 Actions run](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50482058203)
 passed all five jobs. Its downloaded simulator frames matched all 12,274 sampled
 geometry pixels each, at guest frames 2 and 208 in one process. These were
-original Cell Valley captures, not a game/title run. Next specific generic
-dependency observed while writing the two-module guest: compiler-generated
-32-bit word rotate-and-mask (e.g. the common slwi alias) isn't yet accepted;
-the independent test uses supported variable shifts. See the distinct
+original Cell Valley captures, not a game/title run. The two-module checkpoint
+initially required variable-shift substitutions in its independent test;
+the original slwi instructions are restored in checkpoint 21. See the distinct
 title-input prerequisite above.
+
+21. PPU word rotates: rlwinm, rlwimi, rlwnm (including record forms and
+compiler aliases such as slwi). A freestanding C packing/rotate program built
+with real Clang returns 42 in native translation and QEMU PowerPC64.
+Independently assembled coverage compares **144 full 64-bit destination
+registers and 144 complete CR snapshots byte-for-byte** with QEMU. It includes
+wrapping masks that can retain upper GPR bits in 64-bit mode, preserved
+destination bits on insert, zero and boundary rotations, aliased registers and
+SO/CR behavior. The original two-module test now runs its ordinary slwi
+instructions as written. Reproduce with `bash examples/test_word_rotate.sh`,
+`bash examples/test_ppu_reference.sh rotword`, and `bash examples/test_imports.sh`.
+
+[Three-function sys_fs CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50482491841)
+passed all five jobs. Both downloaded simulator captures matched all 12,274
+geometry points per frame; its guest frame count advanced 2→698, PID 5160.
+This is original homebrew, not verified physical hardware or retail code.
+General GPU transport/vertex arrays, broader module coverage and the separate
+authorized title-input prerequisite remain open.

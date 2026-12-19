@@ -65,12 +65,9 @@ pad_main:
     cmpwi 3,0
     bne failed
     lbz 3,96(1)           # result depends on both modules
-    li 6,24
-    slw 3,3,6
-    li 6,16
-    slw 27,27,6
-    li 6,8
-    slw 26,26,6
+    slwi 3,3,24
+    slwi 27,27,16
+    slwi 26,26,8
     or 3,3,27
     or 3,3,26
     or 3,3,25

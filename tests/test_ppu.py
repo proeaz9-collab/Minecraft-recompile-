@@ -31,6 +31,17 @@ class PpuTests(unittest.TestCase):
                            '-I',str(ROOT/'runtime'),str(t/'guest.c'),str(ROOT/'runtime/ppu.c'),
                            str(t/'main.c'),'-o',str(t/'host')],check=True)
             return tuple(map(int,subprocess.check_output([*HOST_RUNNER,str(t/'host')]).split()))
+    def test_word_rotate_wrap_insert_and_variable_count(self):
+        def m(op,rs,ra,n,b,e):return op<<26|rs<<21|ra<<16|n<<11|b<<6|e<<1
+        # A wrapping word mask in 64-bit mode can include the upper GPR.
+        self.assertEqual(self.run_guest(fixture([d(14,4,0,-1),m(21,4,3,0,31,0),BLR])),
+                         (0,0xffffffff80000001))
+        # Insertion preserves untouched high bits of old destination.
+        self.assertEqual(self.run_guest(fixture([d(14,3,0,-1),d(14,4,0,0),m(20,4,3,0,8,15),BLR])),
+                         (0,0xffffffffff00ffff))
+        self.assertEqual(self.run_guest(fixture([d(14,4,0,3),d(14,3,0,33),m(23,4,3,3,0,31),BLR])),
+                         (0,6))
+
     def test_demo(self):self.assertEqual(self.run_guest(fixture()),(0,42))
     def test_descriptor_toc(self):
         self.assertEqual(self.run_guest(fixture([d(14,3,2,7),BLR],descriptor=True)),(0,0x20007))
