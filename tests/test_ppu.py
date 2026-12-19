@@ -354,7 +354,7 @@ int main(void) {
         with tempfile.TemporaryDirectory() as tmp:
             t=Path(tmp); (t/'guest.c').write_text(generate(fixture(words)))
             (t/'main.c').write_text('#include "ppu_lv2.h"\nint main(void){uint64_t r=0;return ppu_guest_run(3,&r,ppu_lv2_dispatch,0)!=0 || r!=79800000;}\n')
-            src=[t/'main.c',t/'guest.c',ROOT/'runtime/ppu.c',ROOT/'runtime/cell/ppu_lv2.c',ROOT/'runtime/cell/rofs.c',ROOT/'runtime/cell/lv2.c']
+            src=[t/'main.c',t/'guest.c',ROOT/'runtime/ppu.c',ROOT/'runtime/cell/ppu_lv2.c',ROOT/'runtime/cell/spu.c',ROOT/'runtime/cell/spu_elf.c',ROOT/'runtime/cell/rofs.c',ROOT/'runtime/cell/lv2.c']
             subprocess.run([*CC,'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
                             '-I',str(ROOT/'runtime'),'-I',str(ROOT/'runtime/cell'),*map(str,src),'-o',str(t/'host')],check=True)
             subprocess.run([*HOST_RUNNER,str(t/'host')],check=True)

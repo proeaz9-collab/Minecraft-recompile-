@@ -10,7 +10,7 @@ d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
 sha256sum "$in" > "$d/unchanged"
 python3 -B tools/ppu_aot.py "$in" --entry-format opd32 --bind-homebrew -o "$d/guest.c"
 "${CC:-cc}" -O2 -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \
-    "$d/guest.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    "$d/guest.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     ios/{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c examples/psl1ght_scanout_probe.c -lm -o "$d/probe"
 if [[ -n "${HB_RUNNER:-}" ]];then "$HB_RUNNER" "$d/probe";else "$d/probe";fi
 sha256sum -c "$d/unchanged"

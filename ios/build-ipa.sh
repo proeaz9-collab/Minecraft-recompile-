@@ -85,6 +85,8 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/lv2.c -o "$tmp/lv2.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/rofs.c -o "$tmp/fs.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_lv2.c -o "$tmp/dispatch.o"
+"$cc" "${args[@]}" -std=c11 -c runtime/cell/spu.c -o "$tmp/spu.o"
+"$cc" "${args[@]}" -std=c11 -c runtime/cell/spu_elf.c -o "$tmp/spu_elf.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/pad.c -o "$tmp/pad.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_pad.c -o "$tmp/ppu-pad.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXArrays.c -o "$tmp/arrays.o"
@@ -92,7 +94,7 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 extra_objects=();bridge_flags=()
 if [[ "$spu_demo" == 1 ]];then
     bridge_flags=(-DHB_TEST_SPU)
-    for unit in spu spu_elf hb_spu_job;do
+    for unit in hb_spu_job;do
         "$cc" "${args[@]}" -std=c11 -c "runtime/cell/$unit.c" -o "$tmp/$unit.o"
         extra_objects+=("$tmp/$unit.o")
     done
@@ -101,7 +103,7 @@ fi
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
+"$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/spu.o" "$tmp/spu_elf.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then

@@ -625,3 +625,28 @@ bytes. The ordinary public-group test, previous private PPU/SPU execution,
 SPU loader/CLI, host regression suite and 45 module tests also passed.
 This checkpoint prepares a real original thread but does not execute it
 through the public API. No Apple or Minecraft test was run.
+
+44. **Local: standard SPU start, join, and thread exit status.**
+The normal LV2 dispatcher now links the existing interpreter. Syscalls
+173, 178 and 165 start fully prepared ordinary groups, collect the
+all-threads-exited cause and group status, and read each thread's own
+one-shot exit status. The bounded implementation runs members serially
+with a fresh local store, the four ABI arguments in r3–r6, and at most
+1024 SPU instructions per member. STOP 0x102 and a mailbox word are
+required for thread exit. Group results publish only when every member
+completes; an invalid instruction, a missing exit word or budget exhaustion
+does not expose the other members' results. It does not attach guest DMA,
+simulate concurrent execution or implement SPURS and group exit events.
+[Public PSL1GHT SPU thread exit](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/spu/libsputhread/spu_thread_exit.c).
+
+Run HB_GROUP_CASE=run bash examples/test_spu_groups.sh with the pinned SDK
+cache. The same original PPC64 ELF opened ordinary SPU ELFs from its
+mounted test assets; two real SPU threads summed independent argument
+words, included a freshly zero-filled local-storage value and returned
+42 and -11, with group cause 2 and status 0. Close-before-start, restart,
+one-shot status, bad pointers, incomplete setup, timeout, invalid instruction,
+missing mailbox and transactional failure tests passed on x86-64 Linux and
+emulated ARM64 Linux. The earlier group/image diagnostics, private DMA
+fixture, host/graphics and 45 module tests passed. Source is wired into
+the iOS build graph, but no Apple build, Simulator/device launch or
+Minecraft run was attempted.

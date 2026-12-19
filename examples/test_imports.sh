@@ -6,7 +6,7 @@ d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
 "${PPC_LD:-powerpc64-linux-gnu-ld}" -e entry_opd -static "$d/g.o" -o "$d/g.elf"
 python3 -B tools/ppu_aot.py "$d/g.elf" --entry-format opd32 --bind-sysfs -o "$d/g.c"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell \
-    "$d/g.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs}.c examples/import_probe.c -o "$d/check"
+    "$d/g.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,spu,spu_elf}.c examples/import_probe.c -o "$d/check"
 "$d/check"
 # Unsupported NID and module fail at bind time, and the original source ELF is untouched.
 python3 -B - "$d/g.elf" "$d" <<'PY'
@@ -30,6 +30,6 @@ if python3 -B tools/ppu_aot.py "$d/p.elf" --entry-format opd32 --bind-sysfs -o "
 grep -q 'unsupported import module' "$d/log"
 python3 -B tools/ppu_aot.py "$d/p.elf" --entry-format opd32 --bind-homebrew -o "$d/p.c"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \
-    "$d/p.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    "$d/p.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     ios/{GuestBridge,RSXClear,RSXScene,RSXQueue,RSXArrays}.c examples/pad_import_probe.c -lm -o "$d/pad"
 "$d/pad"

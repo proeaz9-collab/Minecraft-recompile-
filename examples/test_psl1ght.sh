@@ -24,7 +24,7 @@ sha256sum homebrew.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" homebrew.elf --entry-format opd32 --bind-sysfs -o program.c
 sha256sum -c unchanged
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
-    program.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs}.c "$root/examples/import_probe.c" -o run
+    program.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf}.c "$root/examples/import_probe.c" -o run
 ./run
 python3 -B "$root/examples/check_psl1ght_layout.py" homebrew.elf
 
@@ -39,7 +39,7 @@ cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" -I"$sdk/ppu/sprx/libgcm_sys
 ./postlink scene.elf
 python3 -B "$root/tools/ppu_aot.py" scene.elf --entry-format opd32 --bind-homebrew -o scene.c
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
-    scene.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    scene.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_gcm_probe.c" -lm -o gcm_guest
 ./gcm_guest
 
@@ -53,7 +53,7 @@ python3 -B "$root/tools/ppu_aot.py" scene.elf --entry-format opd32 --bind-homebr
 ./postlink scanout.elf
 python3 -B "$root/tools/ppu_aot.py" scanout.elf --entry-format opd32 --bind-homebrew -o scanout.c
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
-    scanout.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    scanout.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_scanout_probe.c" -lm -o scanout
 ./scanout
 if [[ -n "${HB_SCANOUT_OUTPUT:-}" ]]; then cp scanout.elf "$HB_SCANOUT_OUTPUT";fi
@@ -85,7 +85,7 @@ sha256sum endian.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" endian.elf --entry-format opd32 --bind-sysfs -o endian.c
 sha256sum -c unchanged
 "${HB_ENDIAN_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" \
-    endian.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs}.c "$root/examples/endian_header_probe.c" -o endian
+    endian.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf}.c "$root/examples/endian_header_probe.c" -o endian
 if [[ -n "${HB_ENDIAN_TEST_RUNNER:-}" ]];then "$HB_ENDIAN_TEST_RUNNER" ./endian;else ./endian;fi
 if [[ -n "${HB_ENDIAN_OUTPUT:-}" ]];then cp endian.elf "$HB_ENDIAN_OUTPUT";fi
 
@@ -101,7 +101,7 @@ sha256sum marker.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" marker.elf --entry-format opd32 --bind-homebrew -o marker.c
 sha256sum -c unchanged
 "${HB_MARKER_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
-    marker.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    marker.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,HostSurface}.c "$root/examples/psl1ght_marker_probe.c" -lm -o marker
 if [[ -n "${HB_MARKER_TEST_RUNNER:-}" ]];then "$HB_MARKER_TEST_RUNNER" ./marker;else ./marker;fi
 if [[ -n "${HB_MARKER_OUTPUT:-}" ]];then cp marker.elf "$HB_MARKER_OUTPUT";fi

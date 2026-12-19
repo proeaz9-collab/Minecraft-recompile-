@@ -13,7 +13,12 @@ case "${HB_GROUP_CASE:-groups}" in
         python3 -B examples/make_spu_prep_fixture.py "$d/worker.elf"
         run_args=("$d/worker.elf")
         ;;
-    *) echo 'HB_GROUP_CASE must be groups or image' >&2;exit 2 ;;
+    run)
+        source=examples/spu_run_homebrew.c;probe=examples/spu_run_probe.c
+        python3 -B examples/make_spu_run_fixture.py "$d"
+        run_args=("$d")
+        ;;
+    *) echo 'HB_GROUP_CASE must be groups, image or run' >&2;exit 2 ;;
 esac
 "${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
     -fno-stack-protector -fno-pic -Dguest_entry=_initialize -S "$source" -o "$d/group.s"
@@ -29,7 +34,7 @@ done
 sha256sum "$d/group.elf" > "$d/check"
 python3 -B tools/ppu_aot.py "$d/group.elf" --entry-format opd32 -o "$d/group.c"
 "${HB_GROUP_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell \
-    "$d/group.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs}.c "$probe" -o "$d/group"
+    "$d/group.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,spu,spu_elf}.c "$probe" -o "$d/group"
 if [[ -n "${HB_GROUP_TEST_RUNNER:-}" ]];then "$HB_GROUP_TEST_RUNNER"  "$d/group" ${run_args[@]+"${run_args[@]}"};else  "$d/group" ${run_args[@]+"${run_args[@]}"};fi
 sha256sum -c "$d/check"
 if [[ -n "${HB_GROUP_OUTPUT:-}" ]];then cp "$d/group.elf" "$HB_GROUP_OUTPUT";fi

@@ -3,9 +3,9 @@ set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c lv2.c ppu_lv2.c rofs.c pad.c ppu_dma.c ../ppu.c test.c -o "$tmp/test-cell"
+"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c lv2.c ppu_lv2.c rofs.c pad.c ppu_dma.c ../ppu.c test.c -o "$tmp/test-cell"
 "$tmp/test-cell"
-"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 lv2.c ppu_lv2.c rofs.c ../ppu.c test_rofs.c -o "$tmp/test-fs"
+"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c lv2.c ppu_lv2.c rofs.c ../ppu.c test_rofs.c -o "$tmp/test-fs"
 "$tmp/test-fs"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 ../ppu.c pad.c ppu_pad.c test_ppu_pad.c -o "$tmp/test-pad"
 "$tmp/test-pad"

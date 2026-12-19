@@ -73,6 +73,8 @@ static uint32_t release(PpuState *s,uint64_t addr) {
 #define E_AGAIN UINT32_C(0x80010001)
 #define E_NO_SUCH UINT32_C(0x80010005)
 #define E_BUSY UINT32_C(0x8001000a)
+#define E_TIMEOUT UINT32_C(0x8001000b)
+#define E_STATE UINT32_C(0x8001000f)
 
 static PpuSpuGroup *spu_group(PpuSpuGroups *book,uint64_t id){
     if(!id || id>UINT32_MAX)return NULL;
@@ -203,6 +205,67 @@ static uint32_t spu_thread_prepare(PpuState *s){
     return 0;
 }
 
+/* One bounded cooperative run, with per-thread local store and no DMA map.
+ * Nothing updates a PPU mapping; completion statuses are staged as a group. */
+enum { SPU_GROUP_BUDGET=1024, SPU_THREAD_EXIT=0x102, SPU_GROUP_ALL_EXIT=2 };
+
+static uint32_t start_prepared(PpuSpuGroups *book,PpuSpuGroup *g){
+    if(g->awaiting_join)return E_BUSY;
+    for(unsigned i=0;i<g->threads;i++)if(!g->ready[i].id || !g->ready[i].image)return E_STATE;
+    Spu *worker=calloc(1,sizeof *worker);
+    if(!worker)return E_NO_MEM;
+    uint32_t status[PPU_SPU_THREADS_MAX],err=0;
+    for(unsigned i=0;i<g->threads;i++){
+        const PpuSpuThread *thread=&g->ready[i];
+        const PpuSpuImage *img=&book->images[thread->image-1];
+        if(spu_load_elf(worker,img->elf,img->length)!=SPU_ELF_OK){err=E_NO_EXEC;break;}
+        /* r3-r6 receive each 64-bit argument in their most significant
+         * doubleword. This runtime numbers guest words MSW first. */
+        for(unsigned n=0;n<4;n++){
+            worker->reg[3+n][0]=(uint32_t)(thread->args[n]>>32);
+            worker->reg[3+n][1]=(uint32_t)thread->args[n];
+        }
+        const SpuResult run=spu_run(worker,SPU_GROUP_BUDGET);
+        if(run==SPU_BUDGET){err=E_TIMEOUT;break;}
+        if(run!=SPU_STOPPED || worker->stop_code!=SPU_THREAD_EXIT || !spu_receive(worker,&status[i])){
+            err=E_STATE;break;
+        }
+    }
+    free(worker);
+    if(err)return err;
+    for(unsigned i=0;i<g->threads;i++){
+        g->ready[i].exit_status=status[i];
+        g->ready[i].exit_ready=1;
+    }
+    g->awaiting_join=1;
+    return 0;
+}
+
+static uint32_t join_prepared(PpuState *s,PpuSpuGroup *g,uint64_t cause,uint64_t status){
+    if(!g->awaiting_join)return E_STATE;
+    if(!cause || !status || ((cause|status)&3) ||
+       !ppu_writable(s,cause,4) || !ppu_writable(s,status,4))return E_FAULT;
+    if(cause==status)return E_INVALID;
+    (void)ppu_write(s,cause,4,SPU_GROUP_ALL_EXIT);
+    (void)ppu_write(s,status,4,0);
+    g->awaiting_join=0;
+    return 0;
+}
+
+static uint32_t exit_status(PpuState *s,uint64_t id,uint64_t out){
+    for(unsigned i=0;i<PPU_SPU_GROUP_CAP;i++){
+        PpuSpuGroup *g=&s->spu_groups.slots[i];
+        for(unsigned n=0;g->id && n<g->threads;n++){
+            PpuSpuThread *t=&g->ready[n];
+            if(!id || t->id!=id)continue;
+            if(!t->exit_ready)return E_STATE;
+            if(!out || (out&3) || ppu_write(s,out,4,t->exit_status)!=PPU_OK)return E_FAULT;
+            t->exit_ready=0;return 0;
+        }
+    }
+    return E_NO_SUCH;
+}
+
 static uint32_t spu_groups_call(PpuState *s){
     PpuSpuGroups *book=&s->spu_groups;
     uint64_t op=s->r[11],first=s->r[3],second=s->r[4];
@@ -229,7 +292,10 @@ static uint32_t spu_groups_call(PpuState *s){
     }
     PpuSpuGroup *g=spu_group(book,first);
     if(!g)return E_NO_SUCH;
+    if(op==173)return start_prepared(book,g);
+    if(op==178)return join_prepared(s,g,second,s->r[5]);
     if(op==171){
+        if(g->awaiting_join)return E_BUSY;
         for(unsigned i=0;i<g->threads;i++)if(g->ready[i].image){
             PpuSpuImage *im=&book->images[g->ready[i].image-1];
             im->refs--;collect_image(im);
@@ -248,8 +314,9 @@ int ppu_lv2_dispatch(PpuState *s, void *context) {
     uint32_t err;
     switch(s->r[11]) {
         case 155: case 156: case 158: err=spu_image_call(s,context);break;
+        case 165: err=exit_status(s,s->r[3],s->r[4]);break;
         case 172: err=spu_thread_prepare(s);break;
-        case 169: case 170: case 171: case 179: case 180: err=spu_groups_call(s);break;
+        case 169: case 170: case 171: case 173: case 178: case 179: case 180: err=spu_groups_call(s);break;
         case 801: case 802: case 804: err=cell_fs_call(s,context); break;
         case 348: err=allocate(s,s->r[3],s->r[4],s->r[5]); break;
         case 349: err=release(s,s->r[3]); break;

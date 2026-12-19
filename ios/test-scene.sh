@@ -36,7 +36,7 @@ for mode in normal corrupt streaming assets array-assets fifo fifo-corrupt queue
     python3 -B ios/make_scene_demo.py "$d/scene.elf" ${guest_flags[@]+"${guest_flags[@]}"}
     python3 -B tools/ppu_aot.py "$d/scene.elf" --entry-format "$entry_format" ${import_flags[@]+"${import_flags[@]}"} -o "$d/scene.c"
     "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \
-        ${native_flags[@]+"${native_flags[@]}"} runtime/ppu.c runtime/cell/lv2.c runtime/cell/ppu_lv2.c runtime/cell/rofs.c runtime/cell/pad.c runtime/cell/ppu_pad.c \
+        ${native_flags[@]+"${native_flags[@]}"} runtime/ppu.c runtime/cell/lv2.c runtime/cell/ppu_lv2.c runtime/cell/spu.c runtime/cell/spu_elf.c runtime/cell/rofs.c runtime/cell/pad.c runtime/cell/ppu_pad.c \
         ios/RSXArrays.c ios/RSXQueue.c ios/GuestBridge.c ios/RSXClear.c ios/RSXScene.c ios/SceneProbe.c "$d/scene.c" -lm -o "$d/scene"
     if [[ "$mode" == assets || "$mode" == queue-corrupt || "$mode" == array-* || "$mode" == indexed-* ]]; then "$d/scene" "$d/scene.mesh"; else "$d/scene"; fi
 done
@@ -48,7 +48,7 @@ for mode in normal corrupt func write enable; do
     python3 -B ios/make_depth_demo.py "$d/depth.elf" ${flags[@]+"${flags[@]}"}
     python3 -B tools/ppu_aot.py "$d/depth.elf" -o "$d/depth.c"
     "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \
-      ${ccflags[@]+"${ccflags[@]}"} runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+      ${ccflags[@]+"${ccflags[@]}"} runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
       ios/{RSXArrays,RSXQueue,GuestBridge,RSXClear,RSXScene,DepthProbe}.c "$d/depth.c" -lm -o "$d/depth"
     "$d/depth"
 done
