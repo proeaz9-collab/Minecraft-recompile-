@@ -265,6 +265,25 @@ state through the public GCM scanout. The host probe checks all nine
 16×9 frames and rejects an out-of-range reference before scanout.
 See [PSL1GHT's alpha command writers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
 
+### Numeric scanout: resource-to-frame integration
+
+`bash examples/test_psl1ght_numeric_scanout.sh` builds a separate original
+PPC64 ELF with the upstream PSL1GHT startup, `sys_fs` and `cellGcmSys`
+imports. It reads a mounted 32-byte synthetic resource and uses signed and
+unsigned division, single- and double-precision fusion and `dcbz` in ordinary
+PPE staging RAM. The resulting pixels are copied to two local GCM buffers
+and flipped with different display pitches. Change only one resource field
+at a time to see separately checked integer, binary32 and binary64 effects.
+
+The portable bridge verifies both frames and zero flips for missing, short
+or invalid assets. A separate Linux-only QEMU PowerPC executable exercises the
+same numeric guest routine with normal CPU instructions; its output is the
+reference bytes, not a substitute for the public GCM path. To run the bridge on
+Linux ARM64 from x86-64, use the `HB_ABI_TEST_CC` / `HB_ABI_TEST_RUNNER`
+overrides. Set `HB_NUMERIC_SCANOUT_OUTPUT` to an existing absolute directory
+to retain the original ELF and raw big-endian ARGB frames. No Apple build,
+Simulator screenshot, physical device or commercial game is tested here.
+
 ### Alpha cutouts: portable check, iPhone Simulator, and physical iPhone
 
 Build the original fixture with `examples/test_psl1ght.sh` and
