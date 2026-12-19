@@ -65,6 +65,14 @@ static inline uint64_t ppu_fctiwz(double v) {
     else low=(uint32_t)(int32_t)v;
     return UINT64_C(0xfff8000000000000) | low;
 }
+static inline uint64_t ppu_fcti64(double input,int toward_zero) {
+    if(isnan(input))return UINT64_C(0x8000000000000000);
+    const double value=toward_zero ? input : nearbyint(input);
+    /* Guard the C conversion before it can encounter an unrepresentable integer. */
+    if(value>=0x1p63)return UINT64_C(0x7fffffffffffffff);
+    if(value<=-0x1p63)return UINT64_C(0x8000000000000000);
+    return (uint64_t)(int64_t)value;
+}
 static inline uint64_t ppu_fcfid(uint64_t raw) {
     double value = raw >> 63 ? -(double)(UINT64_C(0)-raw) : (double)raw;
     return ppu_fbits(value);

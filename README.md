@@ -117,6 +117,21 @@ Linux hosts using fused operations link with `-lm`.
 a compiler-produced PPC64 ELF for ties, subnormal products and fusion.
 See [Power ISA v2.03, section 4.3.5.1](https://powerpc.dev/general/PowerISA_203_Final_Public.pdf#page=119).
 
+### Signed 64-bit timestamp conversion and cue lookup
+
+`fctidz` truncates to a signed 64-bit integer; `fctid` uses nearest-even in
+the existing default floating-point profile. Both write the integer bits
+to an FPR, saturate out-of-range values and return the signed minimum for
+NaN. Guest FPSCR status and other rounding modes remain outside the profile.
+Linux hosts using the rounded form link with `-lm`.
+
+`bash examples/test_ppu_reference.sh timeline` independently checks large
+positive/negative epochs, ties and saturation. `bash examples/test_psl1ght.sh`
+also compiles the original read-only timeline reader with public PSL1GHT
+stubs and verifies that the resulting integer actually selects the correct
+cue through open/read/seek/close, including short and missing resources.
+See [Power ISA, floating-point conversion](https://powerpc.dev/general/PowerISA_203_Final_Public.pdf#page=143).
+
 ### Cooperative PPU atomics
 
 Readable homebrew can use 32- and 64-bit load-reserve/store-conditional

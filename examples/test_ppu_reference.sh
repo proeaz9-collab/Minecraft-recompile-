@@ -14,8 +14,9 @@ case "${1:-}" in
     clz) fixture=examples/clz_guest.c; label="count leading zeros" ;;
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     divide) fixture=examples/divide_guest.c; label="signed and unsigned integer division" ;;
+    timeline) fixture=examples/psl1ght_timeline_guest.c; label="signed 64-bit timeline conversion" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|single-float|fused|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|single-float|fused|timeline|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -25,10 +26,12 @@ ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
 cc="${HB_REFERENCE_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}"
 qemu="${QEMU_PPC64:-qemu-ppc64}"
 contract=off
+extra=()
+if [[ "${1:-}" == timeline ]];then extra=(-DHB_TIMELINE_REFERENCE);fi
 if [[ "${1:-}" == fused || "${1:-}" == single-float ]];then contract=fast;fi
 "$clang" --target=powerpc64-linux-gnu -mabi=elfv2 -mcpu=970 -ffreestanding -O1 -g0 \
     -ffp-contract="$contract" -fno-addrsig -fno-stack-protector -fno-pie \
-    -S "$fixture" -o "$d/guest.s"
+    ${extra[@]+"${extra[@]}"} -S "$fixture" -o "$d/guest.s"
 if [[ "${1:-}" == rotword ]]; then
     # Positive control: the real compiler actually selected a word rotate.
     grep -Eq '[[:space:]](rlwinm|rlwnm|rlwimi|rotlw|rotlwi|slwi|srwi|extrwi|insrwi)[.[:space:]]' "$d/guest.s"
@@ -65,6 +68,9 @@ if [[ "${1:-}" == single-float ]];then
     for op in fadds fsubs fmuls fdivs fmadds fmsubs fnmadds fnmsubs;do
         grep -Eq "^[[:space:]]*$op[[:space:]]" "$d/guest.s"
     done
+fi
+if [[ "${1:-}" == timeline ]];then
+    for op in fctid fctidz;do grep -Eq "^[[:space:]]*$op[[:space:]]" "$d/guest.s";done
 fi
 "$as" -a64 -o "$d/guest.o" "$d/guest.s"
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"

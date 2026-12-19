@@ -348,6 +348,26 @@ class PpuTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError,'reserved floating arithmetic field'):
             generate(one(21,1.0,1.0,reserved=1<<6))
 
+    def test_float_to_signed_doubleword_and_nearest_ties(self):
+        def program(op,value,ra=0,rc=0):
+            instr=(63<<26)|(1<<21)|(ra<<16)|(1<<11)|(op<<1)|rc
+            words=[d(15,4,0,2),d(50,1,4,0),instr,d(54,1,4,8),d(58,3,4,8),BLR]
+            return fixture(words,struct.pack('>d',value))
+        mask=(1<<64)-1
+        for op,value,want in (
+            (814,2.5,2),(814,3.5,4),(814,-3.5,-4),(814,-2.5,-2),
+            (815,-3.875,-3),(815,float.fromhex('0x1.00000002p32'),4294967298),
+            (814,float.fromhex('0x1.fffffffffffffp62'),(1<<63)-1024),
+            (815,float('inf'),(1<<63)-1),(814,float('-inf'),-(1<<63)),
+            (815,float('nan'),-(1<<63)),(815,float.fromhex('0x1p63'),(1<<63)-1),
+        ):
+            with self.subTest(op=op,value=value):
+                self.assertEqual(self.run_guest(program(op,value)),(0,want&mask))
+        with self.assertRaisesRegex(InputError,'floating record'):
+            generate(program(815,1.0,rc=1))
+        with self.assertRaises(InputError):
+            generate(program(814,1.0,ra=2))
+
     def test_fcmpu_unordered_and_toward_zero(self):
         addr=d(15,4,0,2)
         load=[addr,d(50,1,4,0),d(50,2,4,8)]

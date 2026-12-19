@@ -30,6 +30,22 @@ if [[ -n "${HB_FS_TEST_RUNNER:-}" ]];then "$HB_FS_TEST_RUNNER" ./run;else hb_abi
 python3 -B "$root/examples/check_psl1ght_layout.py" homebrew.elf
 if [[ -n "${HB_FS_TEST_OUTPUT:-}" ]];then cp homebrew.elf "$HB_FS_TEST_OUTPUT";fi
 
+# Original sample lookup with real public fs open/read/seek/close and
+# compiler-generated signed 64-bit conversion across two 32-bit boundaries.
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -S "$root/examples/psl1ght_timeline_guest.c" -o timeline.s
+for op in fctid fctidz;do grep -Eq "^[[:space:]]*$op[[:space:]]" timeline.s;done
+"$as" -a64 timeline.s -o timeline.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o timeline.o stubs.o meta.o -o timeline.elf
+./postlink timeline.elf
+sha256sum timeline.elf > unchanged
+python3 -B "$root/tools/ppu_aot.py" timeline.elf --entry-format opd32 --bind-sysfs -o timeline.c
+sha256sum -c unchanged
+"${HB_ABI_TEST_CC:-${CC:-cc}}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
+    timeline.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf}.c \
+    "$root/examples/psl1ght_timeline_probe.c" -lm -o timeline
+hb_abi_run ./timeline
+
 # Same real CRT/ld/postlink, now two upstream stub libraries. No graphics
 # private ABI or synthetic syscall in the original guest.
 cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" -I"$sdk/ppu/sprx/libgcm_sys" "$sdk/ppu/sprx/common/exports.S" gcm.s

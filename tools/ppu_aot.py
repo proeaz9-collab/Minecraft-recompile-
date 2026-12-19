@@ -246,11 +246,13 @@ def translate(pc,w):
         if op==59:fail('unsupported single-precision floating opcode')
         if xo==0 and not rt&3:
             return straight(f'ppu_fcmpu(s,{rt>>2},{fa},{fb});')
-        if ra==0 and xo in (12,15,40,72,136,264,846):
+        if ra==0 and xo in (12,15,40,72,136,264,814,815,846):
             exp={12:f'ppu_fbits(ppu_f32(ppu_f32bits(ppu_f64({fb}))))',
                  15:f'ppu_fctiwz(ppu_f64({fb}))',40:f'{fb}^UINT64_C(0x8000000000000000)',
                  72:fb,136:f'{fb}|UINT64_C(0x8000000000000000)',
-                 264:f'{fb}&UINT64_C(0x7fffffffffffffff)',846:f'ppu_fcfid({fb})'}[xo]
+                 264:f'{fb}&UINT64_C(0x7fffffffffffffff)',
+                 814:f'ppu_fcti64(ppu_f64({fb}),0)',815:f'ppu_fcti64(ppu_f64({fb}),1)',
+                 846:f'ppu_fcfid({fb})'}[xo]
             return straight(f'{ft}={exp};')
         fail('unsupported scalar floating opcode')
     if op==7: # mulli: r0 is a normal source; lower 64 result bits.
