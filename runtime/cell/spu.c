@@ -2,6 +2,12 @@
 #include <string.h>
 
 enum { OUT_MBOX = 28, IN_MBOX = 29, PC_MASK = SPU_LS_SIZE - 4, Q_MASK = SPU_LS_SIZE - 16 };
+enum {
+    MFC_RD_TAG_MASK = 12, MFC_LSA = 16, MFC_EAH, MFC_EAL, MFC_SIZE, MFC_TAG_ID,
+    MFC_CMD, MFC_WR_TAG_MASK, MFC_WR_TAG_UPDATE, MFC_RD_TAG_STAT
+};
+enum { MFC_PUT = 0x20, MFC_GET = 0x40, MFC_MAX_SIZE = 16 * 1024 };
+
 
 static uint32_t read_be(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
@@ -18,7 +24,97 @@ static uint32_t sx(uint32_t i, unsigned bits) {
 static void scalar(uint32_t dst[4], uint32_t x) {
     dst[0] = x; dst[1] = dst[2] = dst[3] = 0;
 }
+static SpuResult mfc_transfer(Spu *s, uint32_t cmd) {
+    SpuMfc *m = &s->mfc;
+    const bool put = cmd == MFC_PUT;
+    if (!put && cmd != MFC_GET) return SPU_UNSUPPORTED_DMA;
+    const uint32_t len = m->size;
+    /* Empty DMA is intentionally outside this profile. */
+    if (!len || len > MFC_MAX_SIZE || m->tag >= 32 ||
+        m->lsa >= SPU_LS_SIZE || len > SPU_LS_SIZE - m->lsa)
+        return SPU_BAD_DMA;
+    const uint64_t ea = ((uint64_t)m->eah << 32) | m->eal;
+    const uint32_t alignment = len < 16 ? len : 16;
+    if (len < 16 ? (len & (len - 1)) : (len & 15)) return SPU_BAD_DMA;
+    if ((ea & (alignment - 1)) || (m->lsa & (alignment - 1)) ||
+        ((ea ^ m->lsa) & 15) || ea > UINT64_MAX - (len - 1) || !m->resolve)
+        return SPU_BAD_DMA;
+    uint8_t *main_mem = m->resolve(m->context, ea, len, put);
+    if (!main_mem) return SPU_BAD_DMA;
+    uint8_t *local = s->ls + m->lsa;
+    if (put) memmove(main_mem, local, len);
+    else memmove(local, main_mem, len);
+    return SPU_CONTINUE;
+}
+
+static void mfc_report(SpuMfc *m) {
+    /* Synchronous mode never has a transfer queued; selected tags are idle.
+     * Read-tag-status holds one snapshot until read or a newer reply arrives. */
+    m->tag_status = m->mask;
+    m->tag_ready = true;
+    m->wait_any = false;
+}
+static SpuResult mfc_write(Spu *s, unsigned ch, uint32_t v) {
+    SpuMfc *m = &s->mfc;
+    switch (ch) {
+        case MFC_LSA: m->lsa = v; break;
+        case MFC_EAH: m->eah = v; break;
+        case MFC_EAL: m->eal = v; break;
+        case MFC_SIZE: m->size = v; break;
+        case MFC_TAG_ID: m->tag = v; break;
+        case MFC_CMD: return mfc_transfer(s, v);
+        case MFC_WR_TAG_MASK:
+            m->mask = v;
+            if (m->wait_any && v) mfc_report(m);
+            break;
+        case MFC_WR_TAG_UPDATE:
+            if (v > 2) return SPU_BAD_DMA;
+            /* Any (1) requires at least one selected tag; all (2) and
+             * immediate (0) are satisfied even with an empty mask. */
+            if (v == 1 && !m->mask) m->wait_any = true;
+            else mfc_report(m);
+            break;
+        default: return SPU_BAD_CHANNEL;
+    }
+    return SPU_CONTINUE;
+}
+static SpuResult channel_read(Spu *s, unsigned ch, uint32_t *out) {
+    switch (ch) {
+        case IN_MBOX:
+            if (!s->in_used) return SPU_WAIT_INPUT;
+            *out = s->in[s->in_head];
+            s->in_head = (s->in_head + 1) % SPU_IN_CAPACITY;
+            s->in_used--;
+            return SPU_CONTINUE;
+        case MFC_RD_TAG_STAT:
+            if (!s->mfc.tag_ready) return SPU_WAIT_TAG;
+            *out = s->mfc.tag_status;
+            s->mfc.tag_ready = false;
+            return SPU_CONTINUE;
+        case MFC_RD_TAG_MASK:
+            *out = s->mfc.mask;
+            return SPU_CONTINUE;
+        default: return SPU_BAD_CHANNEL;
+    }
+}
+static SpuResult channel_count(const Spu *s, unsigned ch, uint32_t *out) {
+    switch (ch) {
+        case IN_MBOX: *out = s->in_used; break;
+        case OUT_MBOX: *out = !s->out_full; break;
+        case MFC_RD_TAG_STAT: *out = s->mfc.tag_ready; break;
+        case MFC_CMD: *out = 16; break; /* all hardware queue slots idle */
+        case MFC_RD_TAG_MASK: case MFC_LSA: case MFC_EAH: case MFC_EAL:
+        case MFC_SIZE: case MFC_TAG_ID: case MFC_WR_TAG_MASK:
+        case MFC_WR_TAG_UPDATE: *out = 1; break;
+        default: return SPU_BAD_CHANNEL;
+    }
+    return SPU_CONTINUE;
+}
 void spu_reset(Spu *s) { memset(s, 0, sizeof *s); }
+void spu_attach_dma(Spu *s, SpuDmaResolve resolve, void *context) {
+    s->mfc.resolve = resolve;
+    s->mfc.context = context;
+}
 bool spu_load(Spu *s, uint32_t addr, const void *p, size_t n) {
     if (addr > SPU_LS_SIZE || n > SPU_LS_SIZE - addr || (n && !p)) return false;
     if (n) memmove(s->ls + addr, p, n);
@@ -81,18 +177,23 @@ SpuResult spu_step(Spu *s) {
             }
         }
     } else if (op == 0xd && b == 0) {
-        if (a != IN_MBOX) return SPU_BAD_CHANNEL;
-        if (!s->in_used) return SPU_WAIT_INPUT;
-        scalar(s->reg[t], s->in[s->in_head]);
-        s->in_head = (s->in_head + 1u) % SPU_IN_CAPACITY;
-        s->in_used--;
+        uint32_t value;
+        SpuResult result = channel_read(s, a, &value);
+        if (result != SPU_CONTINUE) return result;
+        scalar(s->reg[t], value);
     } else if (op == 0x10d && b == 0) {
-        if (a != OUT_MBOX) return SPU_BAD_CHANNEL;
-        if (s->out_full) return SPU_WAIT_OUTPUT;
-        s->out = s->reg[t][0]; s->out_full = true;
+        if (a == OUT_MBOX) {
+            if (s->out_full) return SPU_WAIT_OUTPUT;
+            s->out = s->reg[t][0]; s->out_full = true;
+        } else {
+            SpuResult result = mfc_write(s, a, s->reg[t][0]);
+            if (result != SPU_CONTINUE) return result;
+        }
     } else if (op == 0xf && b == 0) {
-        if (a != IN_MBOX && a != OUT_MBOX) return SPU_BAD_CHANNEL;
-        scalar(s->reg[t], a == IN_MBOX ? s->in_used : (uint32_t)!s->out_full);
+        uint32_t value;
+        SpuResult result = channel_count(s, a, &value);
+        if (result != SPU_CONTINUE) return result;
+        scalar(s->reg[t], value);
     } else if (w == 0x00200000u || (w & ~127u) == 0x40200000u) {
         /* lnop or nop */
     } else {

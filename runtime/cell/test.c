@@ -2,6 +2,7 @@
 #include "lv2.h"
 #include "pad.h"
 #include "ppu_lv2.h"
+#include "ppu_dma.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -134,9 +135,130 @@ static void test_pad(void) {
     assert(hb_cell_pad_poll(&port,NULL,dst,sizeof dst)==HB_PAD_NO_DEVICE);
     assert(hb_cell_pad_poll(&port,&sample,dst,sizeof dst)==0 && dst[3]==8);
 }
+static SpuResult channel_op(unsigned op, unsigned ch, uint32_t value) {
+    s.pc = 0x100;
+    s.reg[1][0] = value;
+    emit(0x100, rr(op, 1, ch, 0));
+    return spu_step(&s);
+}
+static SpuResult write_ch(unsigned ch, uint32_t value) {
+    return channel_op(0x10d, ch, value);
+}
+static SpuResult dma(unsigned cmd, uint32_t lsa, uint64_t ea, unsigned len, unsigned tag) {
+    assert(write_ch(16,lsa)==SPU_CONTINUE);
+    assert(write_ch(17,(uint32_t)(ea>>32))==SPU_CONTINUE);
+    assert(write_ch(18,(uint32_t)ea)==SPU_CONTINUE);
+    assert(write_ch(19,len)==SPU_CONTINUE);
+    assert(write_ch(20,tag)==SPU_CONTINUE);
+    return write_ch(21,cmd);
+}
+static void test_dma_round_trip(void) {
+    uint8_t data[64];
+    for (unsigned i=0;i<sizeof data;i++) data[i]=(uint8_t)(7+3*i);
+    PpuState ppu = {0};
+    assert(ppu_map(&ppu,0x1000,sizeof data,PPU_R,data,sizeof data)==PPU_OK);
+    assert(ppu_map(&ppu,0x2000,sizeof data,PPU_R|PPU_W,NULL,0)==PPU_OK);
+    spu_reset(&s);
+    spu_attach_ppu(&s,&ppu);
+    uint32_t a=SPU_LS_SIZE-64;
+    assert(dma(0x40,a,0x1000,64,31)==SPU_CONTINUE);
+    assert(memcmp(s.ls+a,data,64)==0);
+    assert(dma(0x20,a,0x2000,64,0)==SPU_CONTINUE);
+    assert(memcmp(ppu.regions[1].bytes,data,64)==0);
+    /* Sub-quadword transfers keep their offset within a 16-byte block. */
+    assert(dma(0x40,0x208,0x1008,8,2)==SPU_CONTINUE);
+    assert(memcmp(s.ls+0x208,data+8,8)==0);
+    assert(dma(0x40,0x204,0x1004,4,3)==SPU_CONTINUE);
+    assert(dma(0x40,0x202,0x1002,2,4)==SPU_CONTINUE);
+    assert(dma(0x40,0x201,0x1001,1,5)==SPU_CONTINUE);
+    assert(memcmp(s.ls+0x201,data+1,15)==0);
+    assert(dma(0x20,0x208,0x2018,8,2)==SPU_CONTINUE);
+    assert(memcmp(ppu.regions[1].bytes+24,data+8,8)==0);
+    ppu_drop(&ppu);
+    assert(dma(0x40,a,0x1000,64,0)==SPU_BAD_DMA); /* unmapped */
+    spu_attach_ppu(&s,NULL);
+    assert(dma(0x40,a,0x1000,64,0)==SPU_BAD_DMA);
+}
+static void test_dma_rejects(void) {
+    PpuState ppu = {0};
+    uint8_t fill[32];
+    memset(fill,0x9a,sizeof fill);
+    assert(ppu_map(&ppu,0x2000,32,PPU_R,fill,sizeof fill)==PPU_OK);
+    assert(ppu_map(&ppu,0x2020,32,PPU_W,fill,sizeof fill)==PPU_OK);
+    assert(ppu_map(&ppu,0xffffffe0,32,PPU_R|PPU_W,fill,sizeof fill)==PPU_OK);
+    spu_reset(&s);
+    spu_attach_ppu(&s,&ppu);
+    memset(s.ls+0x400, 0x66, 64);
+    assert(dma(0x40,0x400,0x2000,0,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,0x2000,3,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,0x2000,16385,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,0x2000,16,32)==SPU_BAD_DMA);
+    assert(dma(0x40,0x408,0x2000,8,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x403,0x2003,4,0)==SPU_BAD_DMA);
+    assert(dma(0x40,SPU_LS_SIZE-16,0x2000,32,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,0x2000,48,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,0x2020,16,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,UINT64_C(0xfffffff0),32,0)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,UINT64_C(0x100002000),32,0)==SPU_BAD_DMA);
+    assert(dma(0x20,0x400,0x2000,16,0)==SPU_BAD_DMA);
+    assert(dma(0x20,0x400,0x2020,48,0)==SPU_BAD_DMA);
+    assert(dma(0x44,0x400,0x2000,16,0)==SPU_UNSUPPORTED_DMA);
+    assert(s.pc==0x100 && !s.mfc.tag_ready);
+    for (unsigned i=0;i<64;i++) assert(s.ls[0x400+i]==0x66);
+    for (unsigned i=0;i<3;i++) assert(memcmp(ppu.regions[i].bytes,fill,32)==0);
+    assert(dma(0x40,0x400,UINT64_C(0xffffffe0),32,0)==SPU_CONTINUE);
+    assert(memcmp(s.ls+0x400,fill,32)==0);
+    ppu_drop(&ppu);
+}
+
+static uint8_t bank[16384];
+static uint8_t *resolve_high(void *context, uint64_t ea, size_t size, bool put) {
+    const uint64_t base = UINT64_C(0x1a12340000);
+    assert(context == bank);
+    (void)put;
+    if (ea < base || ea - base > sizeof bank || size > sizeof bank - (ea - base))
+        return NULL;
+    return (uint8_t *)context + (size_t)(ea-base);
+}
+static void test_dma_high(void) {
+    const uint64_t base = UINT64_C(0x1a12340000);
+    spu_reset(&s);
+    spu_attach_dma(&s,resolve_high,bank);
+    for (unsigned i=0;i<sizeof bank;i++) bank[i]=(uint8_t)i;
+    assert(dma(0x40,0x400,base,16384,7)==SPU_CONTINUE);
+    assert(memcmp(s.ls+0x400,bank,sizeof bank)==0);
+    s.ls[0x400+4103]=0xef;
+    assert(dma(0x20,0x400,base,16384,7)==SPU_CONTINUE);
+    assert(bank[4103]==0xef);
+    assert(dma(0x40,0x400,(uint32_t)base,16,7)==SPU_BAD_DMA);
+    assert(dma(0x40,0x400,UINT64_MAX-15,32,7)==SPU_BAD_DMA);
+}
+static void test_dma_tag_channels(void) {
+    spu_reset(&s);
+    assert(channel_op(0xf,21,0)==SPU_CONTINUE && s.reg[1][0]==16);
+    assert(channel_op(0xf,24,0)==SPU_CONTINUE && s.reg[1][0]==0);
+    assert(channel_op(0xd,24,55)==SPU_WAIT_TAG && s.pc==0x100 && s.reg[1][0]==55);
+    assert(write_ch(23,3)==SPU_BAD_DMA && s.pc==0x100);
+    assert(write_ch(23,1)==SPU_CONTINUE && s.mfc.wait_any);
+    assert(channel_op(0xf,24,0)==SPU_CONTINUE && s.reg[1][0]==0);
+    const uint32_t mask=UINT32_C(0x80000006);
+    assert(write_ch(22,mask)==SPU_CONTINUE && !s.mfc.wait_any);
+    assert(channel_op(0xf,24,0)==SPU_CONTINUE && s.reg[1][0]==1);
+    assert(channel_op(0xd,12,0)==SPU_CONTINUE && s.reg[1][0]==mask);
+    assert(write_ch(22,0)==SPU_CONTINUE); /* previous snapshot unchanged */
+    assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==mask);
+    assert(channel_op(0xd,24,0)==SPU_WAIT_TAG);
+    assert(write_ch(23,2)==SPU_CONTINUE);
+    assert(channel_op(0xd,24,999)==SPU_CONTINUE && s.reg[1][0]==0);
+    assert(write_ch(22,mask)==SPU_CONTINUE);
+    assert(write_ch(23,0)==SPU_CONTINUE);
+    assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==mask);
+}
+
 int main(void) {
     test_mailbox_program(); test_count_and_fifo(); test_ls(); test_vector();
     test_control(); test_lv2(); test_pad();
-    puts("cell: 7 SPU/LV2/CellPad test groups passed");
+    test_dma_round_trip(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
+    puts("cell: 11 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

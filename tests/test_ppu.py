@@ -15,9 +15,9 @@ def d(op,rt,ra,imm):return op<<26|rt<<21|ra<<16|(imm&65535)
 def xo(dst,a,b,x,rc=0):return 31<<26|dst<<21|a<<16|b<<11|x<<1|rc
 BLR=0x4e800020
 class PpuTests(unittest.TestCase):
-    def run_guest(self,elf,budget=10000,hook='NULL'):
+    def run_guest(self,elf,budget=10000,hook='NULL',extra=()):
         with tempfile.TemporaryDirectory() as tmp:
-            t=Path(tmp); (t/'guest.c').write_text(generate(elf))
+            t=Path(tmp); (t/'guest.c').write_text(generate(elf,extra))
             host='#include "ppu.h"\n#include <stdio.h>\n#include <inttypes.h>\n'
             if hook!='NULL':host+='static int hook(PpuState *s,void *ctx){(void)ctx;s->r[3]+=s->r[11];return 0;}\n'
             host+=('int main(void){uint64_t r=0;int rc=ppu_guest_run(%d,&r,%s,NULL);'
@@ -66,6 +66,54 @@ class PpuTests(unittest.TestCase):
                            (120+32,'Q',20000),(120,'I',2),(64+48,'Q',511)]:
             x=bytearray(fixture());struct.pack_into('>'+fmt,x,off,v)
             with self.subTest(off=off),self.assertRaises(InputError):generate(x)
+    def test_stack_frame_and_indirect_link(self):
+        # Standard stack frame with preserved LR and an address taken via CTR.
+        entry=0x10000
+        body=[xo(0,8,0,339),d(62,0,1,16),d(62,1,1,-31),d(15,12,0,1),
+              d(14,12,12,52),xo(12,9,0,467),0x4e800421,d(14,3,3,1),
+              d(58,1,1,0),d(58,0,1,16),xo(0,8,0,467),d(24,0,0,0),BLR,
+              d(14,3,0,41),BLR]
+        self.assertEqual(self.run_guest(fixture(body),extra=[entry+52]),(0,42))
+        self.assertEqual(self.run_guest(fixture(body))[0],2)
+        with self.assertRaises(InputError):generate(fixture(body),[entry+53])
+    def test_carry_signed_summary_overflow_and_cr(self):
+        getxer=xo(3,1,0,339)
+        compute_carry=[d(14,4,0,-1),d(12,4,4,1),
+                       xo(3,0,0,138),BLR] # r0 is not a constant except in specified forms
+        self.assertEqual(self.run_guest(fixture(compute_carry)),(0,1))
+        # Build INT64_MAX and add 1 using addo.; signed overflow sets OV and sticky SO.
+        words=[d(15,4,0,2),d(58,4,4,0),d(14,5,0,1),
+               xo(6,4,5,266|512,1),xo(3,0,0,19),BLR]
+        elf=fixture(words,bytes.fromhex('7fffffffffffffff'))
+        self.assertEqual(self.run_guest(elf),(0,0x90000000)) # CR0 LT|SO
+        words[-2]=getxer
+        self.assertEqual(self.run_guest(fixture(words,bytes.fromhex('7fffffffffffffff'))),
+                         (0,0xc0000000))
+        words[-2:-2]=[xo(6,5,5,266|512,1)]
+        self.assertEqual(self.run_guest(fixture(words,bytes.fromhex('7fffffffffffffff'))),
+                         (0,0x80000000)) # OV clears, SO does not
+    def test_load_store_index_update_and_sign(self):
+        words=[d(15,4,0,2),d(14,5,0,8),d(14,3,0,-7),
+               xo(3,4,5,181),d(14,5,0,6),xo(3,4,5,375),BLR]
+        self.assertEqual(self.run_guest(fixture(words)),(0,2**64-7))
+        for instr in (d(33,4,4,4),d(63,4,0,0),d(62,2,0,1),0x4c000420):
+            with self.subTest(instr=instr),self.assertRaises(InputError):generate(fixture([instr,BLR]))
+    def test_cmpd_and_logical_shift_width(self):
+        words=[d(14,4,0,-1),d(14,5,0,32),xo(4,3,5,24),BLR]
+        self.assertEqual(self.run_guest(fixture(words)),(0,0))
+        words[2]=xo(4,3,5,539)
+        self.assertEqual(self.run_guest(fixture(words)),(0,2**32-1))
+        # cmpd r4,r5; blt +8: signed compare differs from unsigned compare.
+        words=[d(14,4,0,-1),d(14,5,0,4),xo(1,4,5,0),
+               0x41800008,d(14,3,0,9),BLR]
+        self.assertEqual(self.run_guest(fixture(words)),(0,0))
+        words[2]=xo(1,4,5,32)
+        self.assertEqual(self.run_guest(fixture(words)),(0,9))
+    def test_conditional_lr_and_unconditional_bc(self):
+        # bclr not taken, then unconditional bc jumps over unsupported data.
+        words=[d(14,3,0,1),d(11,0,3,0),0x4d820020,0x42800008,0xffffffff,
+               d(14,3,0,42),BLR]
+        self.assertEqual(self.run_guest(fixture(words)),(0,42))
     def test_real_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             elf=Path(tmp)/'demo.elf'; c=Path(tmp)/'demo.c'

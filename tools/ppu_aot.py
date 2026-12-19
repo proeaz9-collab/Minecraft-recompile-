@@ -65,57 +65,134 @@ def signed(x,bits):
 def u64(x):
     return f'UINT64_C(0x{x&((1<<64)-1):x})'
 
+# D/DS and X-form bus operations have the same fixed-width big-endian semantics.
+# Each tuple: width, store, update base, load signed.
+D_MEMORY = {
+    32:(4,0,0,0), 33:(4,0,1,0), 34:(1,0,0,0), 35:(1,0,1,0),
+    36:(4,1,0,0), 37:(4,1,1,0), 38:(1,1,0,0), 39:(1,1,1,0),
+    40:(2,0,0,0), 41:(2,0,1,0), 42:(2,0,0,1), 43:(2,0,1,1),
+    44:(2,1,0,0), 45:(2,1,1,0),
+}
+DS_MEMORY = {
+    (58,0):(8,0,0,0), (58,1):(8,0,1,0), (58,2):(4,0,0,1),
+    (62,0):(8,1,0,0), (62,1):(8,1,1,0),
+}
+X_MEMORY = {
+    23:(4,0,0,0), 55:(4,0,1,0), 87:(1,0,0,0), 119:(1,0,1,0),
+    151:(4,1,0,0), 183:(4,1,1,0), 215:(1,1,0,0), 247:(1,1,1,0),
+    279:(2,0,0,0), 311:(2,0,1,0), 343:(2,0,0,1), 375:(2,0,1,1),
+    407:(2,1,0,0), 439:(2,1,1,0), 21:(8,0,0,0), 53:(8,0,1,0),
+    149:(8,1,0,0), 181:(8,1,1,0), 341:(4,0,0,1), 373:(4,0,1,1),
+}
+
 def translate(pc,w):
     op=w>>26; rt=(w>>21)&31; ra=(w>>16)&31; rb=(w>>11)&31; imm=w&65535
     t=f's->r[{rt}]'; a=f's->r[{ra}]'; b=f's->r[{rb}]'; z=a if ra else 'UINT64_C(0)'
-    fall=pc+4; nxt=f's->pc={u64(fall)};'
+    fall=pc+4; nxt=f's->pc={u64(fall)};'; rc=w&1
+    def fail(reason):raise InputError(f'{reason}: 0x{w:08x} at 0x{pc:x}')
     def straight(body):return body+' '+nxt,[fall]
+    def cr0(reg):return f'set_cr(s,0,{reg},0,64,1);'
+    def memory(form,addr):
+        width,store,update,sign=form
+        if update and (ra==0 or (not store and rt==ra)):
+            fail('invalid update addressing registers')
+        body=f'uint64_t ea={addr};'
+        if store:body+=f'if(ppu_write(s,ea,{width},{t}))return PPU_MEMORY;'
+        else:
+            body+=f'if(ppu_read(s,ea,{width},&{t}))return PPU_MEMORY;'
+            if sign:body+=f'{t}=sign_extend({t},{width*8});'
+        if update:body+=f'{a}=ea;'
+        return straight(body)
     if op in (14,15):
         return straight(f'{t}={z}+{u64(signed(imm,16)<<(16 if op==15 else 0))};')
+    if op in (8,12,13):
+        v=u64(signed(imm,16))
+        left,right,carry=(v,f'~{a}',1) if op==8 else (a,v,0)
+        return straight(f'{t}=add_flags(s,{left},{right},{carry},1,0);'+(cr0(t) if op==13 else ''))
     if op in (24,25,26,27,28,29):
         sym={24:'|',25:'|',26:'^',27:'^',28:'&',29:'&'}[op]
         v=imm << (16 if op&1 else 0)
-        extra=f'set_cr(s,0,{a},0,64,1);' if op>=28 else ''
-        return straight(f'{a}={t}{sym}{u64(v)};{extra}')
+        return straight(f'{a}={t}{sym}{u64(v)};'+(cr0(a) if op>=28 else ''))
     if op==31:
         xo=(w>>1)&1023
-        if xo in (266,40):body=f'{t}={a}+{b};' if xo==266 else f'{t}={b}-{a};'; dest=t
-        elif xo in (444,316,28):
-            sym={444:'|',316:'^',28:'&'}[xo];body=f'{a}={t}{sym}{b};';dest=a
-        elif xo in (339,467) and not w&1:
+        xo9=xo&511
+        if xo9 in (266,40,10,8,138,136,202,200,104):
+            oe=int(bool(xo&512)); cout=int(xo9 in (10,8,138,136,202,200))
+            carry='(unsigned)((s->xer>>29)&1)' if xo9 in (138,136,202,200) else '0'
+            left,right=a,b
+            if xo9 in (40,8,136,200,104):
+                left,right=b,f'~{a}'
+                if xo9 in (40,8,104):carry='1'
+            if xo9 in (202,200,104):
+                if rb:fail('reserved RB field')
+                if xo9==202:right='0'
+                else:left='0'
+            body=f'{t}=add_flags(s,{left},{right},{carry},{cout},{oe});'
+            dest=t
+        elif xo in (233,235): # mulld and mullw without OE
+            expr=f'{a}*{b}' if xo==233 else f'sign_extend({a}*{b},32)'
+            body=f'{t}={expr};';dest=t
+        elif xo in (444,316,28,124,60,412,284,476):
+            expr={444:f'{t}|{b}',316:f'{t}^{b}',28:f'{t}&{b}',124:f'~({t}|{b})',
+                  60:f'{t}&~{b}',412:f'{t}|~{b}',284:f'~({t}^{b})',476:f'~({t}&{b})'}[xo]
+            body=f'{a}={expr};';dest=a
+        elif xo in (954,922,986) and rb==0:
+            body=f'{a}=sign_extend({t},{ {954:8,922:16,986:32}[xo] });';dest=a
+        elif xo in (24,536,27,539):
+            bits=64 if xo in (27,539) else 32
+            val=t if bits==64 else f'(uint32_t){t}'
+            sym='<<' if xo in (24,27) else '>>'
+            body=f'unsigned shift=(unsigned)({b}&{bits*2-1});'
+            body+=f'{a}=shift>={bits}?0:(uint{bits}_t)({val}{sym}shift);';dest=a
+        elif xo in X_MEMORY and not rc:
+            return memory(X_MEMORY[xo],f'{z}+{b}')
+        elif xo in (0,32) and not rc and not (w&0x00400000):
+            return straight(f'set_cr(s,{rt>>2},{a},{b},{64 if rt&1 else 32},{int(xo==0)});')
+        elif xo in (339,467) and not rc:
             spr=ra | (rb<<5)
-            if spr not in (8,9):raise InputError(f'unsupported SPR {spr} at 0x{pc:x}')
-            reg='s->lr' if spr==8 else 's->ctr'
-            return straight(f'{t}={reg};' if xo==339 else f'{reg}={t};')
-        else:raise InputError(f'unsupported op31 0x{w:08x} at 0x{pc:x}')
-        if w&1:body+=f'set_cr(s,0,{dest},0,64,1);'
-        return straight(body)
+            reg={1:'xer',8:'lr',9:'ctr'}.get(spr)
+            if reg is None:fail(f'unsupported SPR {spr}')
+            return straight(f'{t}=s->{reg};' if xo==339 else f's->{reg}={t};')
+        elif xo==19 and not (w&0x1ff801): # mfcr, not mfocrf
+            return straight(f'{t}=s->cr;')
+        elif xo==144 and not (w&0x00100801): # mtcrf, not mtocrf
+            fxm=(w>>12)&255
+            mask=sum(15<<(i*4) for i in range(8) if fxm & (1<<i))
+            return straight(f's->cr=(s->cr&~UINT32_C({mask}))|((uint32_t){t}&UINT32_C({mask}));')
+        else:fail('unsupported op31')
+        return straight(body+(cr0(dest) if rc else ''))
     if op in (10,11) and not (w & 0x00400000):
         crf=(w>>23)&7; bits=64 if w&0x00200000 else 32
         v=signed(imm,16) if op==11 else imm
         return straight(f'set_cr(s,{crf},{a},{u64(v)},{bits},{int(op==11)});')
-    if op in (32,34,36,38,40,42,44,58,62):
-        if op in (58,62) and w&3:raise InputError(f'unsupported DS subopcode at 0x{pc:x}')
-        width={32:4,34:1,36:4,38:1,40:2,42:2,44:2,58:8,62:8}[op]
-        ea=f'{z}+{u64(signed(imm,16))}'
-        if op in (36,38,44,62):body=f'if(ppu_write(s,{ea},{width},{t}))return PPU_MEMORY;'
+    if op in D_MEMORY:
+        return memory(D_MEMORY[op],f'{z}+{u64(signed(imm,16))}')
+    if op in (58,62):
+        form=DS_MEMORY.get((op,w&3))
+        if form is None:fail('unsupported DS subopcode')
+        return memory(form,f'{z}+{u64(signed(imm&~3,16))}')
+    if op in (16,18,19):
+        link=f's->lr={u64(fall)};' if rc else ''
+        if op not in (16,18):
+            xo=(w>>1)&1023
+            if xo not in (16,528) or (w&0xe000):fail('unsupported XL branch')
+            if xo==528 and not rt&4:fail('bcctr must not decrement CTR')
+            original='s->lr' if xo==16 else 's->ctr'
+            pre=f'uint64_t target={original}&~UINT64_C(3);';target='target';edges=[]
         else:
-            body=f'if(ppu_read(s,{ea},{width},&{t}))return PPU_MEMORY;'
-            if op==42:body+=f'if({t}&0x8000u){t}|=UINT64_C(0xffffffffffff0000);'
-        return straight(body)
-    if op in (16,18):
-        disp=signed(w & (0xfffc if op==16 else 0x03fffffc),16 if op==16 else 26)
-        target=(disp if w&2 else pc+disp)&((1<<64)-1)
-        link=bool(w&1); side=f's->lr={u64(fall)};' if link else ''
-        if op==18:return f'{side}s->pc={u64(target)};',[target]+([fall] if link else [])
-        bo=rt; bi=ra
+            disp=signed(w & (0xfffc if op==16 else 0x03fffffc),16 if op==16 else 26)
+            address=disp if w&2 else pc+disp
+            target=u64(address);pre='';edges=[address & ((1<<64)-1)]
+            if op==18:return f'{link}s->pc={target};',edges+([fall] if rc else [])
+        bo=rt;bi=ra
+        if bo&20==20:
+            return f'{pre}{link}s->pc={target};',edges+([fall] if rc else [])
         dec='' if bo&4 else 's->ctr--;'
         ctrtest='1' if bo&4 else ('s->ctr==0' if bo&2 else 's->ctr!=0')
         crtest='1' if bo&16 else f'((s->cr>>{31-bi})&1u)=={int(bool(bo&8))}'
-        return f'{dec}{side}s->pc=(({ctrtest})&&({crtest}))?{u64(target)}:{u64(fall)};',[target,fall]
-    if w==0x4e800020:return 's->pc=s->lr&~UINT64_C(3);',[]
+        return f'{pre}{dec}{link}s->pc=(({ctrtest})&&({crtest}))?{target}:{u64(fall)};',edges+[fall]
     if w==0x44000002:return straight('if(!syscall||syscall(s,context)!=0)return PPU_SYSCALL;')
-    raise InputError(f'unsupported instruction 0x{w:08x} at 0x{pc:x}')
+    fail('unsupported instruction')
 
 PROLOGUE = """/* Generated from a readable homebrew ELF. Do not edit. */
 #include "ppu.h"
@@ -123,13 +200,30 @@ static inline void set_cr(PpuState *s,unsigned field,uint64_t a,uint64_t b,unsig
  uint64_t mask=bits==32?UINT32_MAX:UINT64_MAX;
  uint64_t bias=sign_cmp?(UINT64_C(1)<<(bits-1)):0;
  a=(a&mask)^bias;b=(b&mask)^bias;
- unsigned shift=(7-field)*4; uint32_t c=a<b?8u:(a>b?4u:2u);
+ unsigned shift=(7-field)*4; uint32_t c=(a<b?8u:(a>b?4u:2u))|(uint32_t)((s->xer>>31)&1);
  s->cr=(s->cr&~(15u<<shift))|(c<<shift);
 }
 """
-def generate(raw):
+SIGN_EXTEND = """static inline uint64_t sign_extend(uint64_t x,unsigned n){
+ uint64_t bias=UINT64_C(1)<<(n-1), mask=(bias<<1)-1;
+ return ((x&mask)^bias)-bias;
+}"""
+ADD_FLAGS = """static inline uint64_t add_flags(PpuState *s,uint64_t a,uint64_t b,
+  unsigned carry,unsigned write_carry,unsigned write_ov){
+ uint64_t sum=a+b, result=sum+carry;
+ if(write_carry) s->xer=(s->xer&~UINT64_C(0x20000000)) |
+  ((sum<a || result<sum)?UINT64_C(0x20000000):0);
+ if(write_ov){
+  s->xer&=~UINT64_C(0x40000000);
+  if(((~(a^b)&(a^result))>>63)!=0) s->xer|=UINT64_C(0xc0000000);
+ }
+ return result;
+}"""
+
+def generate(raw, extra_entries=()):
     seg,entry,toc,env,fetch=read_elf(raw)
-    pending=deque([entry]); compiled={}
+    if any(pc%4 for pc in extra_entries):raise InputError('misaligned extra code entry')
+    pending=deque([entry,*extra_entries]); compiled={}
     while pending:
         pc=pending.popleft()
         if pc in compiled:continue
@@ -159,14 +253,19 @@ def generate(raw):
     # set_cr can be unused for extremely small guests.
     if not any('set_cr(' in b for b in compiled.values()):
         out[0]=PROLOGUE.split('static inline')[0]
+    if any('sign_extend(' in b for b in compiled.values()):out.insert(1,SIGN_EXTEND)
+    if any('add_flags(' in b for b in compiled.values()):out.insert(1,ADD_FLAGS)
     return '\n'.join(out)
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('elf',type=Path);ap.add_argument('-o','--output',type=Path,required=True);args=ap.parse_args()
+    ap.add_argument('elf',type=Path);ap.add_argument('-o','--output',type=Path,required=True)
+    ap.add_argument('--code-entry', action='append', default=[], type=lambda s: int(s,0),
+                    help='add a known indirect branch target at translation time; repeatable')
+    args=ap.parse_args()
     try:
         with args.elf.open('rb') as f:raw=f.read(MAX_INPUT+1)
-        code=generate(raw)
+        code=generate(raw,args.code_entry)
         args.output.write_text(code,encoding='utf-8')
     except (OSError,InputError) as exc:ap.exit(2,f'ppu-aot: {exc}\n')
 if __name__=='__main__':main()

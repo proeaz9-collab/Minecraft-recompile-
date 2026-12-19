@@ -31,6 +31,14 @@ def attribution(event, model, effort, trailers):
     return None, None, "no unambiguous declaration for HEAD"
 
 
+def builder_note(trailers):
+    notes = [v.strip() for line in trailers.splitlines()
+             for key, sep, v in [line.partition(":")] if sep and key == "AI-Builder-Note"]
+    if len(notes) == 1 and 0 < len(notes[0]) <= 400 and notes[0].isprintable():
+        return notes[0]
+    return None
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", required=True, type=Path)
@@ -52,11 +60,13 @@ def main():
     branch = e.get("GITHUB_HEAD_REF") or (
         ref[len("refs/heads/"):] if ref and ref.startswith("refs/heads/") else None
     )
+    note = builder_note(trailers)
     data = {
         "schema_version": 1, "commit": commit, "git_ref": ref, "branch": branch,
         "pull_request_base_branch": e.get("GITHUB_BASE_REF") or None, "event": event,
         "run_id": e.get("GITHUB_RUN_ID") or None, "run_attempt": e.get("GITHUB_RUN_ATTEMPT") or None,
         "build_runner_ai": None,
+        "builder_note_exact_head": note,
         "code_contributor": {
             "requested_model": model, "requested_reasoning_effort": effort,
             "source": source, "model_runtime_identity_verified": False,
@@ -76,6 +86,8 @@ def main():
             f"- Attribution: {code(source)}. **Runtime model identity not independently verified.**",
             "", "This labels the exact checkout, not every change in its history.", "",
         ]
+        if note:
+            lines += ["### Builder’s note (from the exact commit)", "", f"<p>{html.escape(note)}</p>", ""]
         with open(e["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
 

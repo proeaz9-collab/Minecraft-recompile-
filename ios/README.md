@@ -1,34 +1,54 @@
 # Native homebrew host (iOS 15+, arm64)
 
 At build time, an original synthetic big-endian PPU ELF is translated to C
-and compiled into the app's native Mach-O executable. At launch that guest
-runs with a 10,000-instruction budget and the three-query homebrew LV2 callback. The app shows its return value (42
-for the reference ELF) or a failure code. It has no runtime compiler, JIT,
+and compiled into the app's native Mach-O executable. At launch and on input
+changes the host runs a bounded entry point with fresh memory. The app shows
+its return value (42 for the reference ELF) or a failure code. It has no JIT,
 console firmware, keys, game assets, runtime ELF picker or game compatibility
 claim.
 
-The test display is **host-driven**. A synthetic subchannel-0 RSX method
-packet sets a packed A8R8G8B8 clear color and requests a full RGBA clear on a
-fixed 256×144 surface. Its decoder accepts only increasing SET_COLOR_CLEAR_VALUE
-(0x1d90) and CLEAR_SURFACE (0x1d94, mask 0xf0). An actual Metal render pass
-performs the clear; a blit overlays the tile containing the diagnostic marker.
-No other RSX draw, shader, synchronization, GPU memory, scissor, partial
-channel masks or guest command submission is implemented. Register reference:
-[PSL1GHT nv40](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).
+The default ELF genuinely receives input and controls the display and tone.
+Move the pointer by touch or an extended controller's left stick to change the
+guest's clear color. Tapping or pressing A asks the guest for a 100-ms PCM cue.
+A Metal pass applies the guest's clear; a blit overlays the host pointer marker.
+AVAudioEngine plays the cue using an ambient audio session, which honors the
+device silent switch. The host draws the pointer, and the two-method RSX
+bridge does not model surfaces, shaders, geometry or synchronization.
 
-Touch the view or use an extended gamepad's left stick. Tapping or pressing
-A plays a 100-ms PCM tone using AVAudioEngine. These are native host
-diagnostics, not claims to implement guest CellPad or CellAudio imports.
-The ambient audio session honors the device silent switch.
+## Project-local homebrew ABI
+
+These are private diagnostic calls, **not** PS3 system calls or CellPad/CellAudio
+imports. Select a call number in `r11` and execute `sc`. Existing supported
+LV2 queries are forwarded to their dispatcher.
+
+| Number | Inputs and outputs |
+|---|---|
+| `0x4840` | Reads the snapshot into `r3`: X in bits 0–7, Y in bits 8–15 (both unsigned, 0–255), press edge in bit 24. |
+| `0x4841` | `r3` = four-byte-aligned guest address, `r4` = byte count (up to 32). On success returns 0 in `r3`. The big-endian push buffer must set packed A8R8G8B8 and then clear full RGBA on the fixed 256×144 surface. |
+| `0x4842` | Requests one test tone (coalesced within the call to the guest entry point); returns 0 in `r3`. |
+
+The GPU decoder supports a strictly bounded subchannel-0 SET_COLOR_CLEAR_VALUE
+(0x1d90) and CLEAR_SURFACE (0x1d94, mask 0xf0); see the
+[PSL1GHT register reference](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).
+Unsupported packets, inaccessible pointers, unsupported services or instruction
+budget exhaustion fail without applying any pending tone or display changes.
+There is no persistent guest state across ticks yet.
+
+## Build and test
 
 On macOS with Xcode and an iPhoneOS SDK selected:
 
     bash ios/test-host.sh
     bash ios/build-ipa.sh
 
+The portable test compiles and runs generated C from the original PPC64 ELF;
+it exercises the guest reading input, changing the presented color data,
+requesting sound on a press only, and rolling back on a guest fault. It does
+not verify Apple APIs on a physical device.
+
 To build with your own readable, supported homebrew ELF instead, use
-`HB_ELF=/absolute/path/to/program.elf bash ios/build-ipa.sh`. The rest of the
-app remains a diagnostic host and unsupported guest operations are errors.
+`HB_ELF=/absolute/path/to/program.elf bash ios/build-ipa.sh`. The app
+remains a diagnostic host and unsupported guest operations are errors.
 The script stages in a fresh directory, checks the ARM64 slice and lack of
 signature, verifies ZIP integrity, and outputs
 `build/ios/HomebrewAOT-unsigned.ipa`. The GitHub Actions workflow runs on

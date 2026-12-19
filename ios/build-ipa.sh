@@ -14,7 +14,7 @@ if [[ -n "${HB_BUILD_INFO:-}" ]]; then
     install -m 644 "$HB_BUILD_INFO" "$app/build-info.json"
 fi
 elf="${HB_ELF:-$tmp/demo.elf}"
-if [[ -z "${HB_ELF:-}" ]]; then python3 examples/make_demo.py "$elf"; fi
+if [[ -z "${HB_ELF:-}" ]]; then python3 -B ios/make_bridge_demo.py "$elf"; fi
 python3 tools/ppu_aot.py "$elf" -o "$tmp/guest.c"
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 cc="$(xcrun --sdk iphoneos --find clang)"
@@ -25,8 +25,9 @@ args=(-target arm64-apple-ios15.0 -isysroot "$sdk" -O2 -I runtime -I runtime/cel
 "$cc" "${args[@]}" -std=c11 -c ios/RSXClear.c -o "$tmp/rsx.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/lv2.c -o "$tmp/lv2.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_lv2.c -o "$tmp/dispatch.o"
+"$cc" "${args[@]}" -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/app.o" \
+"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist

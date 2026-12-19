@@ -6,7 +6,7 @@ enum { PPU_OK=0, PPU_BUDGET=1, PPU_BAD_PC=2, PPU_MEMORY=3, PPU_ALLOC=4, PPU_SYSC
 enum { PPU_X=1, PPU_W=2, PPU_R=4, PPU_SEG_MAX=64 };
 typedef struct { uint32_t base, size; unsigned flags; uint8_t *bytes; } PpuRegion;
 typedef struct {
-  uint64_t r[32], lr, ctr, pc;
+  uint64_t r[32], lr, ctr, pc, xer;
   uint32_t cr; unsigned count; PpuRegion regions[PPU_SEG_MAX];
 } PpuState;
 int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t *data,size_t n);

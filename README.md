@@ -19,14 +19,14 @@ Expected output: `status=0 r3=42`. The guest runs a real integer loop, writes an
 
 ## How it works
 
-The translator discovers direct control flow from the entry, decodes the guest instructions at build time and emits C operations for each reachable PC. A C compiler turns that translation into native code for the chosen host (Apple clang for iOS arm64). A PC switch dispatches between **already translated** operations, not guest opcodes. Changing the ELF requires a rebuild. The host can set a finite execution budget and attach an explicit syscall callback with `ppu_guest_run`. The convenience entry `ppu_demo_run` uses no guest services.
+The translator discovers direct control flow from the entry, decodes the guest instructions at build time and emits C operations for each reachable PC. A C compiler turns that translation into native code for the chosen host (Apple clang for iOS arm64). A PC switch dispatches between **already translated** operations, not guest opcodes. Changing the ELF requires a rebuild. Programs using indirect branch destinations can declare known additional executable addresses at build time (e.g. `--code-entry 0x10034`), or get an explicit PC fault when jumping to code not already translated. The host can set a finite execution budget and attach an explicit syscall callback with `ppu_guest_run`. The convenience entry `ppu_demo_run` uses no guest services.
 
 Freestanding direct entries and three-word ELFv1 entry descriptors are accepted. The loader maps sparse PT_LOAD ranges, checks permissions, zero-fills BSS, initializes a one-MiB stack, and refuses dynamic/TLS inputs, overlapping ranges and writable executable segments. Limits: 8 MiB source file, 64 MiB mapped PT_LOAD data, 63 loadable segments, 131072 reachable instructions. A minimal host model, not a complete PS3 process ABI.
 
 ## iOS app, SPU and system library tests
 
 - [iOS build and controls](ios/README.md): On macOS with Xcode, run `bash ios/build-ipa.sh`. Set `HB_ELF=/path/to/program.elf` to compile a different supported homebrew. The unsigned device IPA needs normal signing to install. The workflow builds the same app on macOS; see the repository Actions tab for actual run status.
-- [Cell runtime](runtime/cell/README.md): `sh runtime/cell/test.sh` exercises the SPU interpreter, three LV2 queries and a CellPad report encoder. The iOS PPU host binds those three LV2 queries. SPU execution, pad import resolution, audio and RSX submission are not driven by guest code.
+- [Cell runtime](runtime/cell/README.md): `sh runtime/cell/test.sh` exercises the SPU interpreter, three LV2 queries and a CellPad report encoder. The iOS PPU host binds those three LV2 queries. SPU can move blocks through a permission-checked PPU memory adapter. The diagnostic guest can read input and request a bounded RSX clear or tone through a private ABI; stock PS3 audio and controller APIs and a general RSX FIFO are still unimplemented.
 - `bash ios/test-host.sh` exercises the portable clear-command decoder, framebuffer, input and audio generation. Metal, touch, controller and speakers require Apple hardware for end-to-end tests.
 
 ### Build provenance
@@ -40,3 +40,7 @@ that checkout via optional inputs. Otherwise read only terminal
 the actual merge commit for pull-request builds), never its ancestors.
 Missing attribution is unknown. These labels are declarations, not proof
 of model runtime identity or attribution for every change in the repository.
+The contributor can add a first-person note via an `AI-Builder-Note` trailer.
+It appears in the Job Summary under **Builder’s note (from the exact commit)**
+and in the artifact JSON. Notes are not copied to successors or other authors’
+commits.

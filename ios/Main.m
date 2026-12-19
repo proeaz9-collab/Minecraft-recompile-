@@ -4,10 +4,8 @@
 #import <GameController/GameController.h>
 #import <AVFoundation/AVFoundation.h>
 #include "HostSurface.h"
-#include "RSXClear.h"
+#include "GuestBridge.h"
 #include <math.h>
-#include "ppu.h"
-#include "ppu_lv2.h"
 
 /* This view accepts pointer events only in its displayed framebuffer area. */
 @interface TouchCanvas : MTKView
@@ -30,6 +28,8 @@
     id<MTLCommandQueue> _queue;
     AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
     HBPointer _pointer; uint64_t _result;
+    uint32_t _clearARGB, _lastInput;
+    BOOL _ranInput;
     CFTimeInterval _last;
 }
 
@@ -43,10 +43,9 @@
     }
     _status.font=[UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
     _guide.font=[UIFont systemFontOfSize:14];
-    int rc=ppu_guest_run(10000,&_result,ppu_lv2_dispatch,NULL);
-    _status.text=rc==0 ? [NSString stringWithFormat:@"Homebrew AOT · guest result %llu",(unsigned long long)_result]
-                       : [NSString stringWithFormat:@"Homebrew AOT · guest stopped (%d)",rc];
-    _guide.text=@"Host diagnostics: drag on the image or move the left stick. Tap or press A for a test tone.";
+    _pointer=(HBPointer){.5f,.5f,false}; _clearARGB=0xff142035u;
+    _guide.text=@"Move to change the guest’s clear color. Tap or press A to request its test tone.";
+    [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
     if (!dev) { _guide.text=@"Metal is unavailable on this device."; return; }
     _queue=[dev newCommandQueue];
@@ -57,7 +56,6 @@
     _canvas.layer.magnificationFilter=kCAFilterNearest;
     _canvas.preferredFramesPerSecond=30; _canvas.delegate=self;
     [self.view addSubview:_canvas];
-    _pointer=(HBPointer){.5f,.5f,false};
     __weak HomebrewScreen *weakSelf=self;
     _canvas.onTouch=^(CGPoint pt,BOOL began){ [weakSelf touch:pt began:began]; };
     NSNotificationCenter *n=NSNotificationCenter.defaultCenter;
@@ -78,7 +76,19 @@
 
 - (void)touch:(CGPoint)pt began:(BOOL)began {
     hb_touch(&_pointer,(float)pt.x,(float)pt.y);
-    if (began) [self playTone];
+    [self runGuestActivated:began];
+}
+- (void)runGuestActivated:(BOOL)activated {
+    uint32_t input=hb_guest_input(_pointer.x,_pointer.y,activated);
+    if (_ranInput && !activated && _lastInput==input) return;
+    _ranInput=YES; _lastInput=input&UINT32_C(0x0000ffff);
+    HBGuestEffects effects={0};
+    int rc=hb_guest_tick(10000,input,&_result,&effects);
+    _status.text=rc==PPU_OK ? [NSString stringWithFormat:@"Homebrew AOT · guest result %llu",(unsigned long long)_result]
+                           : [NSString stringWithFormat:@"Homebrew AOT · guest stopped (%d)",rc];
+    if (rc!=PPU_OK) return;
+    if (effects.has_clear) _clearARGB=effects.argb;
+    if (effects.wants_tone) [self playTone];
 }
 - (void)suspend:(NSNotification *)unused {
     _canvas.paused=YES; _last=0; [_player stop]; [_engine pause];
@@ -111,19 +121,16 @@
     CFTimeInterval now=CACurrentMediaTime(); float dt=_last?(float)(now-_last):0; _last=now;
     GCExtendedGamepad *pad=nil;
     for (GCController *gc in GCController.controllers) if ((pad=gc.extendedGamepad)) break;
-    if (hb_pad(&_pointer,pad.leftThumbstick.xAxis.value,pad.leftThumbstick.yAxis.value,pad.buttonA.isPressed,dt))
-        [self playTone];
+    BOOL activated=hb_pad(&_pointer,pad.leftThumbstick.xAxis.value,
+        pad.leftThumbstick.yAxis.value,pad.buttonA.isPressed,dt);
+    [self runGuestActivated:activated];
     id<CAMetalDrawable> drawable=view.currentDrawable;
     if (!drawable || !_queue || drawable.texture.width!=HB_WIDTH || drawable.texture.height!=HB_HEIGHT) return;
     /* A staging buffer lives until the retained-reference command buffer completes. */
     const NSUInteger length=HB_WIDTH*HB_HEIGHT*4;
     id<MTLBuffer> stage=[view.device newBufferWithLength:length options:MTLResourceStorageModeShared];
     if (!stage || !hb_frame(&_pointer,_result,stage.contents,stage.length)) return;
-    /* Synthetic guest-order pushbuffer: write packed ARGB, then clear all color
-     * channels. This fixed surface is the only RSX target currently modeled. */
-    uint8_t fifo[]={0x00,0x08,0x1d,0x90, 0xff,0x0d,(uint8_t)(20+(_result&31)),0x38, 0,0,0,0xf0};
-    uint32_t argb;
-    if (!hb_rsx_clear(fifo,sizeof(fifo),&argb)) return;
+    uint32_t argb=_clearARGB;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
     rp.colorAttachments[0].texture=drawable.texture;

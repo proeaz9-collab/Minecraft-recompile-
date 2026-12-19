@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from build_info import attribution
+from build_info import attribution, builder_note
 
 
 class ProvenanceTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class ProvenanceTests(unittest.TestCase):
             git("config", "user.name", "Synthetic")
             git("config", "user.email", "test@example.invalid")
             git("commit", "--allow-empty", "-m", "test commit", "-m",
-                "AI-Requested-Model: GPT-6.2 Astra\nAI-Requested-Effort: ultra")
+                "AI-Requested-Model: GPT-6.2 Astra\nAI-Requested-Effort: ultra\nAI-Builder-Note: My exact-commit test note <sample>")
             dst = home / "build-info.json"
             summary = home / "summary.md"
             cmd = [sys.executable, str(ROOT / "tools/build_info.py"), "--output", str(dst)]
@@ -46,8 +46,13 @@ class ProvenanceTests(unittest.TestCase):
             self.assertFalse(info["code_contributor"]["model_runtime_identity_verified"])
             self.assertIsNone(info["build_runner_ai"])
             self.assertIn("GPT-6.2 Astra", summary.read_text())
+            self.assertEqual(info["builder_note_exact_head"], "My exact-commit test note <sample>")
+            self.assertIn("test note &lt;sample&gt;", summary.read_text())
             git("commit", "--allow-empty", "-m", "unattributed commit")
             self.assertNotEqual(subprocess.run(cmd, cwd=home, env=env, capture_output=True).returncode, 0)
             env["GITHUB_SHA"] = git("rev-parse", "HEAD")
             subprocess.run(cmd, cwd=home, env=env, check=True)
-            self.assertIsNone(json.loads(dst.read_text())["code_contributor"]["requested_model"])
+            follower=json.loads(dst.read_text())
+            self.assertIsNone(follower["code_contributor"]["requested_model"])
+            self.assertIsNone(follower["builder_note_exact_head"])
+            self.assertIsNone(builder_note("AI-Builder-Note: One\nAI-Builder-Note: Two"))

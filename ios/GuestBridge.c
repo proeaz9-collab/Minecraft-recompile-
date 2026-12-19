@@ -1,0 +1,60 @@
+#include "GuestBridge.h"
+#include "RSXClear.h"
+#include "ppu_lv2.h"
+#include <math.h>
+
+enum { HB_FIFO_MAX = 32 };
+typedef struct {
+    uint32_t input;
+    HBGuestEffects pending;
+} HBTick;
+
+static unsigned quantize(float v) {
+    if (!isfinite(v) || v<=0) return 0;
+    if (v>=1) return 255;
+    return (unsigned)(255.0f*v+0.5f);
+}
+uint32_t hb_guest_input(float x, float y, bool activated) {
+    return quantize(x)|(quantize(y)<<8)|(activated ? UINT32_C(0x01000000) : 0);
+}
+
+static int bridge_dispatch(PpuState *s, void *context) {
+    HBTick *tick=context;
+    switch (s->r[11]) {
+        case HB_SC_INPUT:
+            s->r[3]=tick->input;
+            return PPU_OK;
+        case HB_SC_CLEAR: {
+            const uint64_t addr=s->r[3], len=s->r[4];
+            uint8_t fifo[HB_FIFO_MAX];
+            if ((addr&3) || !len || len>sizeof fifo || (len&3) ||
+                addr>UINT32_MAX || addr+len>UINT64_C(0x100000000)) return PPU_SYSCALL;
+            for (size_t i=0;i<len;i++) {
+                uint64_t byte;
+                if (ppu_read(s,addr+i,1,&byte)!=PPU_OK) return PPU_SYSCALL;
+                fifo[i]=(uint8_t)byte;
+            }
+            if (!hb_rsx_clear(fifo,(size_t)len,&tick->pending.argb)) return PPU_SYSCALL;
+            tick->pending.has_clear=true;
+            s->r[3]=0;
+            return PPU_OK;
+        }
+        case HB_SC_TONE:
+            tick->pending.wants_tone=true; /* Coalesce a burst to one cue per tick. */
+            s->r[3]=0;
+            return PPU_OK;
+        default:
+            return ppu_lv2_dispatch(s,NULL);
+    }
+}
+
+int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects) {
+    HBTick tick={.input=input&UINT32_C(0x0100ffff)};
+    uint64_t value;
+    int rc=ppu_guest_run(budget,&value,bridge_dispatch,&tick);
+    if (rc==PPU_OK) {
+        if (result) *result=value;
+        if (effects) *effects=tick.pending;
+    }
+    return rc;
+}
