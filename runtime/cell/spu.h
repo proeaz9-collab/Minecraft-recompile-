@@ -22,17 +22,16 @@ typedef struct { uint64_t ea; const uint8_t *bytes; size_t size; } SpuDmaWrite;
  * unchanged. Source pointers are valid only for the duration of the call. */
 typedef bool (*SpuDmaWriteList)(void *context,const SpuDmaWrite *writes,size_t count);
 typedef struct {
-    uint8_t items[SPU_DMA_LIST_BYTES];
-    uint32_t at, size, cursor, eah, tag;
-    bool active;
-} SpuDmaReadResume;
+    uint32_t begin, at, end, cursor, eah, tag;
+    bool active, put;
+} SpuDmaList;
 typedef struct {
     SpuDmaResolve resolve;
     SpuDmaWriteList write_list;
     void *context;
     uint32_t lsa, eah, eal, size, tag, mask, tag_status, list_notify;
-    bool wait_any, wait_all, tag_ready, allow_read_resume;
-    SpuDmaReadResume read_resume;
+    bool wait_any, wait_all, tag_ready, allow_read_resume, allow_write_resume;
+    SpuDmaList list;
 } SpuMfc;
 
 typedef struct {
@@ -52,8 +51,9 @@ void spu_reset(Spu *s); /* clears the DMA binding */
 void spu_attach_dma(Spu *s, SpuDmaResolve resolve, void *context);
 void spu_attach_dma_with_list(Spu *s, SpuDmaResolve resolve, SpuDmaWriteList write_list, void *context);
 /* Opt in only when a worker may be discarded on a fault after a visible local
- * list element. Public LV2 group DMA stays transactional at the PPU boundary. */
-void spu_enable_cooperative_list_resume(Spu *s);
+ * list element. Set staged_put only with a write-list callback whose writes
+ * remain private to a host group transaction until all workers succeed. */
+void spu_enable_cooperative_list_resume(Spu *s,bool staged_put);
 bool spu_has_pending_dma(const Spu *s);
 bool spu_load(Spu *s, uint32_t ls_address, const void *bytes, size_t length);
 bool spu_send(Spu *s, uint32_t word); /* host -> guest */

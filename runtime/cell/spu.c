@@ -91,126 +91,97 @@ static SpuResult mfc_list_item(const uint8_t *descriptor,uint32_t eah,uint32_t c
     entry->stall = (header >> 31) != 0;
     entry->len = header & 0x7fffu;
     entry->ea = ((uint64_t)eah << 32) | read_be(descriptor + 4);
+    if (!entry->len) {
+        entry->lsa = entry->next = cursor;
+        return SPU_CONTINUE; /* Skip without changing the local cursor. */
+    }
     entry->lsa = cursor + (entry->len < 16 ? (uint32_t)(entry->ea & 15u) : 0);
     if (!mfc_transfer_shape(entry->lsa,entry->ea,entry->len)) return SPU_BAD_DMA;
     entry->next = (entry->lsa + entry->len + 15u) & ~15u;
     return SPU_CONTINUE;
 }
 
-static SpuResult mfc_validate_list(const Spu *s,uint32_t *end_cursor,bool *stalls) {
+static void post_event(Spu *s,uint32_t bit);
+static void mfc_check_tag_query(Spu *s);
+
+/* Do not inspect descriptors beyond the next stall: the guest may replace
+ * those entries and PUT source bytes before acknowledging the command. */
+static SpuResult mfc_list_segment(Spu *s,SpuDmaList list) {
+    SpuMfc *m = &s->mfc;
+    uint32_t stop = list.at, next = list.cursor, count = 0;
+    MfcListItem entry;
+    do {
+        SpuResult r = mfc_list_item(s->ls + stop,list.eah,next,&entry);
+        if (r != SPU_CONTINUE) return r;
+        stop += 8;
+        next = entry.next;
+        if (entry.len) count++;
+    } while (stop < list.end && !entry.stall);
+    const bool pause = stop < list.end;
+    if (pause && !(list.put ? m->allow_write_resume : m->allow_read_resume))
+        return SPU_UNSUPPORTED_DMA;
+    /* Keep the local window disjoint from all descriptors. A whole segment
+     * is validated/staged before it becomes visible, as with a nonstall list. */
+    const uint32_t span = next - list.cursor;
+    if (span && list.cursor < list.end && list.begin < next) return SPU_BAD_DMA;
+    if (count) {
+        SpuDmaWrite *writes = list.put ? calloc(count,sizeof *writes) : NULL;
+        uint8_t *stage = list.put ? NULL : malloc(span);
+        if (!writes && !stage) return SPU_BAD_DMA;
+        if (stage) memcpy(stage,s->ls + list.cursor,span);
+        uint32_t cursor = list.cursor, i = 0;
+        SpuResult result = SPU_CONTINUE;
+        for (uint32_t at = list.at; at < stop; at += 8) {
+            result = mfc_list_item(s->ls + at,list.eah,cursor,&entry);
+            if (result != SPU_CONTINUE) break;
+            cursor = entry.next;
+            if (!entry.len) continue;
+            if (writes) writes[i++] = (SpuDmaWrite){entry.ea,s->ls + entry.lsa,entry.len};
+            else {
+                const uint8_t *src = m->resolve(m->context,entry.ea,entry.len,false);
+                if (!src) { result=SPU_BAD_DMA; break; }
+                memcpy(stage + (entry.lsa - list.cursor),src,entry.len);
+            }
+        }
+        if (result == SPU_CONTINUE) {
+            if (writes && !m->write_list(m->context,writes,i)) result=SPU_BAD_DMA;
+            if (stage) memcpy(s->ls + list.cursor,stage,span);
+        }
+        free(writes);
+        free(stage);
+        if (result != SPU_CONTINUE) return result;
+    }
+    list.active = pause;
+    list.cursor = next;
+    list.at = stop;
+    m->list = list;
+    if (pause) {
+        if (!m->list_notify) post_event(s,EVENT_LIST_STALL);
+        m->list_notify |= UINT32_C(1) << list.tag;
+    } else mfc_check_tag_query(s);
+    return SPU_CONTINUE;
+}
+
+static SpuResult mfc_start_list(Spu *s,bool put) {
     const SpuMfc *m = &s->mfc;
-    if (m->tag >= 32 || (m->lsa & 15u) || m->lsa >= SPU_LS_SIZE ||
+    if (put && !m->write_list) return SPU_UNSUPPORTED_DMA;
+    if ((!put && !m->resolve) || m->tag >= 32 || (m->lsa & 15u) || m->lsa >= SPU_LS_SIZE ||
         !m->size || m->size > SPU_DMA_LIST_BYTES || (m->size & 7u) ||
         (m->eal & 7u) || m->eal >= SPU_LS_SIZE || m->size > SPU_LS_SIZE - m->eal)
         return SPU_BAD_DMA;
-    const uint32_t end = m->eal + m->size;
-    uint32_t cursor = m->lsa;
-    MfcListItem entry;
-    if (stalls) *stalls = false;
-    for (uint32_t at = m->eal; at < end; at += 8) {
-        const SpuResult result = mfc_list_item(s->ls + at,m->eah,cursor,&entry);
-        if (result != SPU_CONTINUE) return result;
-        if (entry.stall && at + 8u < end) {
-            if (!stalls || !m->allow_read_resume) return SPU_UNSUPPORTED_DMA;
-            *stalls = true;
-        }
-        cursor = entry.next;
-    }
-    /* Keep the descriptor table separate from the local data window. */
-    if (m->lsa < end && m->eal < cursor) return SPU_BAD_DMA;
-    if (end_cursor) *end_cursor = cursor;
-    return SPU_CONTINUE;
-}
-
-static void post_event(Spu *s,uint32_t bit);
-static void mfc_check_tag_query(Spu *s);
-static SpuResult mfc_resume_read_list(Spu *s) {
-    SpuMfc *m = &s->mfc;
-    SpuDmaReadResume *list = &m->read_resume;
-    while (list->at < list->size) {
-        MfcListItem entry;
-        const SpuResult result=mfc_list_item(list->items + list->at,list->eah,list->cursor,&entry);
-        if (result != SPU_CONTINUE) { list->active=false; return result; }
-        uint8_t *src=m->resolve(m->context,entry.ea,entry.len,false);
-        if (!src) { list->active=false; return SPU_BAD_DMA; }
-        memmove(s->ls + entry.lsa,src,entry.len);
-        list->cursor=entry.next;
-        list->at+=8;
-        if (entry.stall && list->at < list->size) {
-            if (!m->list_notify) post_event(s,EVENT_LIST_STALL);
-            m->list_notify |= UINT32_C(1) << list->tag;
-            return SPU_CONTINUE;
-        }
-    }
-    list->active=false;
-    mfc_check_tag_query(s);
-    return SPU_CONTINUE;
-}
-
-static SpuResult mfc_get_list(Spu *s) {
-    SpuMfc *m = &s->mfc;
-    if (!m->resolve) return SPU_BAD_DMA;
-    uint32_t end_cursor;
-    bool stalls;
-    SpuResult result = mfc_validate_list(s,&end_cursor,&stalls);
-    if (result != SPU_CONTINUE) return result;
-    if (stalls) {
-        SpuDmaReadResume *list=&m->read_resume;
-        memcpy(list->items,s->ls+m->eal,m->size);
-        list->at=0;list->size=m->size;list->cursor=m->lsa;
-        list->eah=m->eah;list->tag=m->tag;list->active=true;
-        return mfc_resume_read_list(s);
-    }
-    const uint32_t span = end_cursor - m->lsa;
-    uint8_t *stage = malloc(span);
-    if (!stage) return SPU_BAD_DMA;
-    memcpy(stage,s->ls + m->lsa,span);
-    uint32_t cursor = m->lsa;
-    MfcListItem entry;
-    for (uint32_t at = m->eal; at < m->eal + m->size; at += 8) {
-        result = mfc_list_item(s->ls + at,m->eah,cursor,&entry);
-        if (result != SPU_CONTINUE) break;
-        uint8_t *main_mem = m->resolve(m->context,entry.ea,entry.len,false);
-        if (!main_mem) { result = SPU_BAD_DMA; break; }
-        /* A cooperative host may return the same read scratch each time. */
-        memcpy(stage + (entry.lsa - m->lsa),main_mem,entry.len);
-        cursor = entry.next;
-    }
-    if (result == SPU_CONTINUE) memcpy(s->ls + m->lsa,stage,span);
-    free(stage);
-    return result;
-}
-
-static SpuResult mfc_put_list(Spu *s) {
-    const SpuMfc *m = &s->mfc;
-    if (!m->write_list) return SPU_UNSUPPORTED_DMA;
-    SpuResult result = mfc_validate_list(s,NULL,NULL);
-    if (result != SPU_CONTINUE) return result;
-    const uint32_t count = m->size / 8u;
-    SpuDmaWrite *writes = malloc(count * sizeof *writes);
-    if (!writes) return SPU_BAD_DMA;
-    uint32_t cursor = m->lsa;
-    for (uint32_t i = 0; i < count; i++) {
-        MfcListItem entry;
-        result = mfc_list_item(s->ls + m->eal + i * 8u,m->eah,cursor,&entry);
-        if (result != SPU_CONTINUE) break;
-        writes[i] = (SpuDmaWrite){entry.ea,s->ls + entry.lsa,entry.len};
-        cursor = entry.next;
-    }
-    if (result == SPU_CONTINUE && !m->write_list(m->context,writes,count)) result = SPU_BAD_DMA;
-    free(writes);
-    return result;
+    return mfc_list_segment(s,(SpuDmaList){.begin=m->eal,.at=m->eal,.end=m->eal+m->size,
+                            .cursor=m->lsa,.eah=m->eah,.tag=m->tag,.put=put});
 }
 
 static SpuResult mfc_execute(Spu *s, uint32_t cmd) {
     SpuMfc *m = &s->mfc;
-    if (m->read_resume.active) return SPU_UNSUPPORTED_DMA; /* no parallel commands in this profile */
+    if (m->list.active) return SPU_UNSUPPORTED_DMA; /* no parallel commands in this profile */
     bool put;
     switch (cmd) {
         case MFC_PUT: case MFC_PUTB: case MFC_PUTF: put = true; break;
         case MFC_GET: case MFC_GETB: case MFC_GETF: put = false; break;
-        case MFC_PUTL: case MFC_PUTLB: case MFC_PUTLF: return mfc_put_list(s);
-        case MFC_GETL: case MFC_GETLB: case MFC_GETLF: return mfc_get_list(s);
+        case MFC_PUTL: case MFC_PUTLB: case MFC_PUTLF: return mfc_start_list(s,true);
+        case MFC_GETL: case MFC_GETLB: case MFC_GETLF: return mfc_start_list(s,false);
         case MFC_BARRIER: case MFC_EIEIO: case MFC_SYNC:
             /* The cooperative queue is already drained. These are ordering
              * commands, not memory transfers or tag-status requests. */
@@ -234,7 +205,7 @@ static void post_event(Spu *s,uint32_t bit) {
 }
 
 static uint32_t mfc_complete_tags(const SpuMfc *m) {
-    return m->mask & ~(m->read_resume.active ? (UINT32_C(1) << m->read_resume.tag) : 0);
+    return m->mask & ~(m->list.active ? (UINT32_C(1) << m->list.tag) : 0);
 }
 static void mfc_report(Spu *s,uint32_t complete) {
     SpuMfc *m = &s->mfc;
@@ -275,7 +246,7 @@ static SpuResult mfc_write(Spu *s, unsigned ch, uint32_t v) {
             break;
         case MFC_WR_LIST_ACK:
             if (v >= 32) return SPU_BAD_DMA;
-            if (m->read_resume.active && v == m->read_resume.tag) return mfc_resume_read_list(s);
+            if (m->list.active && v == m->list.tag) return mfc_list_segment(s,m->list);
             break;
         default: return SPU_BAD_CHANNEL;
     }
@@ -338,7 +309,7 @@ static SpuResult channel_count(const Spu *s, unsigned ch, uint32_t *out) {
         case IN_MBOX: *out = s->in_used; break;
         case OUT_MBOX: *out = !s->out_full; break;
         case MFC_RD_TAG_STAT: *out = s->mfc.tag_ready; break;
-        case MFC_CMD: *out = s->mfc.read_resume.active ? 0 : 16; break;
+        case MFC_CMD: *out = s->mfc.list.active ? 0 : 16; break;
         case MFC_RD_LIST_STALL: *out = s->mfc.list_notify != 0; break;
         case MFC_WR_TAG_UPDATE: *out = !s->mfc.wait_any && !s->mfc.wait_all; break;
         case MFC_RD_TAG_MASK: case MFC_LSA: case MFC_EAH: case MFC_EAL:
@@ -357,8 +328,11 @@ void spu_attach_dma_with_list(Spu *s, SpuDmaResolve resolve, SpuDmaWriteList wri
     s->mfc.write_list = write_list;
     s->mfc.context = context;
 }
-void spu_enable_cooperative_list_resume(Spu *s) { s->mfc.allow_read_resume=true; }
-bool spu_has_pending_dma(const Spu *s) { return s->mfc.read_resume.active; }
+void spu_enable_cooperative_list_resume(Spu *s,bool staged_put) {
+    s->mfc.allow_read_resume=true;
+    s->mfc.allow_write_resume=staged_put;
+}
+bool spu_has_pending_dma(const Spu *s) { return s->mfc.list.active; }
 bool spu_load(Spu *s, uint32_t addr, const void *p, size_t n) {
     if (addr > SPU_LS_SIZE || n > SPU_LS_SIZE - addr || (n && !p)) return false;
     if (n) memmove(s->ls + addr, p, n);

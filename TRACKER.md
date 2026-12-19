@@ -844,3 +844,15 @@ the whole staged PPU transaction. The Cell suite checks repeated pauses,
 incorrect acknowledgements, a pending tag query, and an ignored final
 stall. The compiled PPU test covers valid pause/resume and both group
 rollback paths. Parallel queues and PUT list pauses remain unimplemented.
+
+59. **Local: transactional SPU PUT list pause and editable unread descriptors.**
+The bounded public LV2 group runner now stages a PUT segment before
+reporting its stall. Neither direction prefetches past that boundary:
+guest edits and zero-size skips in later descriptors take effect on
+acknowledgment. A denied resumed segment stages no additional bytes.
+The Cell suite verifies all three PUT variants, ordered overlaps,
+continued tag exclusion and unchanged live PPU bytes and reservations
+until commit. The compiled PPU fixture updates the second PUT descriptor
+while paused and checks rollback for a bad destination or an early STOP.
+The immediate PPU adapter still rejects PUT pauses. Parallel commands and
+hardware visibility are not modeled.

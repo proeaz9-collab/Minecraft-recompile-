@@ -230,7 +230,7 @@ static uint32_t start_prepared(PpuState *ppu,PpuSpuGroup *g){
             worker->reg[3+n][1]=(uint32_t)thread->args[n];
         }
         spu_attach_dma_with_list(worker,group_dma_resolve,group_dma_stage_list,tx);
-        spu_enable_cooperative_list_resume(worker);
+        spu_enable_cooperative_list_resume(worker,true);
         const SpuResult run=spu_run(worker,SPU_GROUP_BUDGET);
         if(run==SPU_BUDGET){err=E_TIMEOUT;break;}
         if(run!=SPU_STOPPED || worker->stop_code!=SPU_THREAD_EXIT || spu_has_pending_dma(worker) ||

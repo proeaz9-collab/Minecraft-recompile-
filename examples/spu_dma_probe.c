@@ -11,7 +11,8 @@ int main(int argc,char **argv){
                                       "/app_home/gather.elf","/app_home/gatherbad.elf",
                                       "/app_home/scatter.elf","/app_home/scatterbad.elf",
                                       "/app_home/scatterlate.elf","/app_home/paused.elf",
-                                      "/app_home/pausedbad.elf","/app_home/pausedstop.elf"};
+                                      "/app_home/pausedbad.elf","/app_home/pausedstop.elf",
+                                      "/app_home/scatterpause.elf","/app_home/scatterpausebad.elf"};
     enum { file_count=sizeof names/sizeof *names };
     uint8_t files[file_count][1024];size_t sizes[file_count];
     for(unsigned i=0;i<file_count;i++){
@@ -29,10 +30,10 @@ int main(int argc,char **argv){
         uint64_t result=0;
         int rc=ppu_session_step(&ppu,30000,&result,ppu_lv2_dispatch,&fs);
         if(rc || result!=42)fprintf(stderr,"run %u: PPU rc=%d guest exit=%llu\n",repeat,rc,(unsigned long long)result);
-        assert(rc==PPU_OK && result==42 && ppu.cpu.spu_groups.serial==17);
+        assert(rc==PPU_OK && result==42 && ppu.cpu.spu_groups.serial==20);
         for(unsigned i=0;i<PPU_SPU_GROUP_CAP;i++)assert(!ppu.cpu.spu_groups.slots[i].id);
         for(unsigned i=0;i<PPU_SPU_IMAGES_MAX;i++)assert(!ppu.cpu.spu_groups.images[i].elf);
         ppu_session_close(&ppu);
     }
-    puts("Original LV2 DMA: checked GET/PUT lists, cooperative GET pause/resume, tag snapshots and rollback.");
+    puts("Original LV2 DMA: checked GET/PUT lists, cooperative pause/resume, editable descriptors and rollback.");
 }

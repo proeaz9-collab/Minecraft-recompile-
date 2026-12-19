@@ -59,18 +59,40 @@ def gather_code(mode):
     ]
     return code
 
-def scatter_code(bad,pc):
+def scatter_code(mode,pc):
+    pause=mode.startswith('pause')
     code = [
         quad(0x19c,22,SCATTER_CONSTANT-pc), quad(0x104,22,0x110),
-        il(19,0x180),il(20,16),il(21,4), # Two descriptors for overlapping output spans.
+        il(19,0x180),il(21,4), # Two descriptors for overlapping output spans.
     ]
-    if bad:
+    code += [imm(0x208,20,0x8000),imm(0x304,20,16)] if pause else [il(20,16)]
+    if mode=='bad' or pause:
         code += [imm(0x208,24,0xf100),imm(0x304,24,4)]
     else:
         code += [(0xe0<<21)|(4<<14)|(4<<7)|24]  # ai $24,$4,4
     for source, byte in ((4,4),(21,8),(24,12)):
         code += [rr(0x1f6,22,19,byte), shufb(20,source,20,22)]
-    return code + [rr(0x120,20,19),rr(0x10d,19,18),il(10,0x26),rr(0x10d,10,21)]
+    code += [rr(0x120,20,19),rr(0x10d,19,18)]
+    if pause:
+        code += [il(26,2),rr(0x10d,26,1)]
+    code += [il(10,0x26),rr(0x10d,10,21)]
+    if pause:
+        code += [
+            rr(0xd,25,0), (0xe0<<21)|(1022<<14)|(25<<7)|25,
+            (0x100<<21)|(2<<7)|25, 0xffffffff,
+            rr(0xd,25,25), (0xe0<<21)|(1022<<14)|(25<<7)|25,
+            (0x100<<21)|(2<<7)|25, 0xffffffff,
+            il(26,2),rr(0x10d,26,2),rr(0x10d,26,22),
+            il(26,0),rr(0x10d,26,23),rr(0xd,25,24),
+            (0x100<<21)|(2<<7)|25, 0xffffffff, # incomplete tag, despite first staged write
+        ]
+        if mode=='pause-bad':
+            code += [(0x100<<21)|(4<<7)|5,il(26,42),rr(0x10d,26,28),0x102]
+        if mode=='pause':
+            code += [(0xe0<<21)|(4<<14)|(4<<7)|24,rr(0x1f6,22,19,12),
+                     shufb(20,24,20,22),rr(0x120,20,19)] # repair unread second EA
+        code += [il(26,1),rr(0x10d,26,26)]
+    return code
 
 def encode_insert(fail, gather=None, scatter=None):
     code=(get_code(0x41) if gather is None else gather_code(gather))+[
@@ -82,7 +104,7 @@ def encode_insert(fail, gather=None, scatter=None):
         rr(0x120,11,7),
     ]
     code += ([rr(0x10d,4,18), il(10,0x22), rr(0x10d,10,21)] if scatter is None
-             else scatter_code(scatter=='bad',0x200+4*len(code)))
+             else scatter_code(scatter,0x200+4*len(code)))
     code += [
         il(10,0), rr(0x10d,10,16), rr(0x10d,10,17), rr(0x10d,10,18),
         rr(0x10d,10,19),  # The SDK ordering helpers submit zero transfer operands.
@@ -116,3 +138,5 @@ if __name__=='__main__':
     for name in ('scatter','scatterbad','scatterlate'):
         d.joinpath(name+'.elf').write_bytes(build(encode_insert(name=='scatterlate',
             scatter='bad' if name=='scatterbad' else 'ok')))
+    for name, mode in (('scatterpause','pause'),('scatterpausebad','pause-bad')):
+        d.joinpath(name+'.elf').write_bytes(build(encode_insert(False,scatter=mode)))

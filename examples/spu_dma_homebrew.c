@@ -30,7 +30,9 @@ static const char whole[]="/app_home/whole.elf",narrow[]="/app_home/narrow.elf",
                   scatter[]="/app_home/scatter.elf",scatterbad[]="/app_home/scatterbad.elf",
                   scatterlate[]="/app_home/scatterlate.elf",
                   paused[]="/app_home/paused.elf",pausedbad[]="/app_home/pausedbad.elf",
-                  pausedstop[]="/app_home/pausedstop.elf";
+                  pausedstop[]="/app_home/pausedstop.elf",
+                  scatterpause[]="/app_home/scatterpause.elf",
+                  scatterpausebad[]="/app_home/scatterpausebad.elf";
 
 static inline u32 reserve(volatile u32 *at){
     u32 value;
@@ -55,12 +57,15 @@ static u32 start(u32 g){return sc(173,g,0,0,0,0,0);}
 static u32 join(u32 g,u32 *c,u32 *s){return sc(178,g,(u64)c,(u64)s,0,0,0);}
 static u32 status(u32 thread,u32 *v){return sc(165,thread,(u64)v,0,0,0,0);}
 
-static unsigned prep(u32 *out,u32 g,u32 index,const char *path,u64 get,u64 put){
+static unsigned prep_flag(u32 *out,u32 g,u32 index,const char *path,u64 get,u64 put,u32 flag){
     Image im;
-    const Args args={{(get&0xffffffffu)<<32,(put&0xffffffffu)<<32,0,0}};
+    const Args args={{(get&0xffffffffu)<<32,(put&0xffffffffu)<<32,(u64)flag<<32,0}};
     if(sc(156,(u64)&im,(u64)path,0,0,0,0))return 1;
     if(sc(172,(u64)out,g,index,(u64)&im,0,(u64)&args))return 2;
     return sc(158,(u64)&im,0,0,0,0,0)?3:0;
+}
+static unsigned prep(u32 *out,u32 g,u32 index,const char *path,u64 get,u64 put){
+    return prep_flag(out,g,index,path,get,put,0);
 }
 
 static int guards(void){
@@ -68,11 +73,11 @@ static int guards(void){
     return 1;
 }
 
-static int failed(const char *path,u64 get,u64 put){
+static int failed_flag(const char *path,u64 get,u64 put,u32 flag){
     u32 g,one,two,output=TAG,why=TAG;
     reset();
     u64 ea=(u64)&block.data[0];
-    if(create(&g,2) || prep(&one,g,0,whole,ea,ea) || prep(&two,g,1,path,get,put))return 1;
+    if(create(&g,2) || prep(&one,g,0,whole,ea,ea) || prep_flag(&two,g,1,path,get,put,flag))return 1;
     if(reserve(&block.data[0])!=41 || start(g)!=E_STATE)return 2;
     if(!conditional_store(&block.data[0],41))return 3; /* failed transaction must not invalidate */
     if(block.data[0]!=41 || block.data[1]!=100 || block.data[2]!=0xfffffffcu || block.data[3]!=90000 || !guards())return 4;
@@ -80,6 +85,7 @@ static int failed(const char *path,u64 get,u64 put){
        why!=TAG || output!=TAG)return 5;
     return destroy(g)?6:0;
 }
+static int failed(const char *path,u64 get,u64 put){return failed_flag(path,get,put,0);}
 
 static unsigned insert_case(const char *path,u64 ea,u32 word_one){
     u32 g,one,two,out=TAG,cause=TAG;
@@ -110,6 +116,8 @@ unsigned long guest_entry(void){
     if(failed(scatterlate,ea,ea))return 29;
     if(failed(pausedbad,ea,ea))return 40;
     if(failed(pausedstop,ea,ea))return 41;
+    if(failed(scatterpausebad,ea,ea))return 47;
+    if(failed_flag(scatterpausebad,ea,ea,1))return 48;
     u32 g,one,two,out=TAG,cause=TAG;
     reset();
     if(create(&g,2) || prep(&one,g,0,whole,ea,ea) || prep(&two,g,1,narrow,ea,ea+4))return 16;
@@ -132,5 +140,7 @@ unsigned long guest_entry(void){
     if(written)return written+10;
     const unsigned resumed=insert_case(paused,ea,0x55660be9u);
     if(resumed)return resumed+20;
+    const unsigned resumed_put=insert_case(scatterpause,ea,0xa1b2c3d4u);
+    if(resumed_put)return resumed_put+25;
     return 42;
 }
