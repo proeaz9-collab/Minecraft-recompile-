@@ -48,6 +48,34 @@ class PpuTests(unittest.TestCase):
             words=[d(15,4,0,2),d(58,0,4,0),d(7,3,0,right),BLR]
             self.assertEqual(self.run_guest(fixture(words,data)),(0,(left*right)&((1<<64)-1)))
 
+    def test_integer_divide_width_and_sign(self):
+        def check(op,a,b,want):
+            data=(a&((1<<64)-1)).to_bytes(8,'big')+(b&((1<<64)-1)).to_bytes(8,'big')
+            insn=[d(15,4,0,2),d(58,5,4,0),d(58,6,4,8),xo(3,5,6,op),BLR]
+            self.assertEqual(self.run_guest(fixture(insn,data)),(0,want))
+        check(491,0xff00aa00ffffffa3,0xaaccbb000000000a,0xfffffff7)
+        check(459,0xf0000037,0x100000010,0x0f000003)
+        check(489,-47000000019,1000000000,2**64-47)
+        check(457,0xf200000000000007,16,0x0f20000000000000)
+        check(489,2**63,2**64-1,0) # project-defined result for the undefined quotient
+        check(491,2**31,2**64-1,0)
+        check(459,41,0x100000000,0) # divisor truncates to zero for word form
+
+    def test_integer_divide_overflow_record_and_sticky_flags(self):
+        carry=[d(15,5,0,0x2000),xo(5,1,0,467)]
+        arg=[d(14,6,0,-93),d(14,7,0,0),d(14,8,0,10)]
+        err=xo(9,6,7,489+512,1)
+        valid=xo(9,6,8,489+512,1)
+        xer=xo(3,1,0,339); cr=xo(3,0,0,19)
+        self.assertEqual(self.run_guest(fixture(carry+arg+[err,xer,BLR])),(0,0xe0000000))
+        self.assertEqual(self.run_guest(fixture(carry+arg+[err,valid,xer,BLR])),(0,0xa0000000))
+        self.assertEqual(self.run_guest(fixture(carry+arg+[err,valid,cr,BLR])),(0,0x90000000))
+        plain=xo(9,6,7,489)
+        self.assertEqual(self.run_guest(fixture(carry+arg+[plain,xer,BLR])),(0,0x20000000))
+        # The record form compares even the unsigned 64-bit result like a signed value.
+        unsigned_record=[d(14,6,0,-1),d(14,8,0,1),xo(9,6,8,457,1),cr,BLR]
+        self.assertEqual(self.run_guest(fixture(unsigned_record)),(0,0x80000000))
+
     def test_endian_reversed_memory_and_protection(self):
         for width,ld,st in ((2,790,918),(4,534,662)):
             values=bytes.fromhex('dead8f230f7183f3')

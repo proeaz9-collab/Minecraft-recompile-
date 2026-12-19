@@ -312,6 +312,12 @@ def translate(pc,w):
                 else:left='0'
             body=f'{t}=add_flags(s,{left},{right},{carry},{cout},{oe});'
             dest=t
+        elif xo9 in (457,459,489,491): # divdu, divwu, divd, divw
+            bits=32 if xo9 in (459,491) else 64
+            signed_div=int(xo9 in (489,491)); oe=int(bool(xo&512))
+            body=f'{t}=divide_fixed(s,{a},{b},{bits},{signed_div},{oe});'
+            if rc:body+=f'set_cr(s,0,{t},0,{bits},1);'
+            return straight(body)
         elif xo in (233,235): # mulld and mullw without OE
             expr=f'{a}*{b}' if xo==233 else f'sign_extend({a}*{b},32)'
             body=f'{t}={expr};';dest=t
@@ -472,6 +478,26 @@ ADD_FLAGS = """static inline uint64_t add_flags(PpuState *s,uint64_t a,uint64_t 
  return result;
 }"""
 
+DIVIDE_FIXED = """static inline uint64_t divide_fixed(PpuState *s,uint64_t a,uint64_t b,
+  unsigned bits,int signed_div,int oe){
+ const uint64_t mask=bits==32?UINT32_MAX:UINT64_MAX;
+ const uint64_t sign=UINT64_C(1)<<(bits-1);
+ a&=mask;b&=mask;
+ const int overflow=!b || (signed_div && a==sign && b==mask);
+ uint64_t q=0; /* Architecturally undefined quotient: keep the narrow host model deterministic. */
+ if(!overflow){
+  const int an=signed_div && (a&sign)!=0, bn=signed_div && (b&sign)!=0;
+  /* Divide unsigned magnitudes, so host signed overflow is impossible. */
+  q=(an?(-a&mask):a)/(bn?(-b&mask):b);
+  if(an!=bn)q=-q&mask;
+ }
+ if(oe){
+  s->xer&=~UINT64_C(0x40000000);
+  if(overflow)s->xer|=UINT64_C(0xc0000000);
+ }
+ return q;
+}"""
+
 def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(), import_sysfs=False, import_homebrew=False, static_tls=False):
     seg,entry,toc,env,fetch,abi,resolve,tls=read_elf(raw,entry_format,static_tls)
     if len(opd_roots)>256:raise InputError('too many explicit OPD32 roots')
@@ -521,6 +547,7 @@ def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(
         out[0]=PROLOGUE.split('static inline')[0]
     if any('sign_extend(' in b for b in compiled.values()):out.insert(1,SIGN_EXTEND)
     if any('add_flags(' in b for b in compiled.values()):out.insert(1,ADD_FLAGS)
+    if any('divide_fixed(' in b for b in compiled.values()):out.insert(1,DIVIDE_FIXED)
     if any('reverse_bytes(' in b for b in compiled.values()):out.insert(1,REVERSE_BYTES)
     if any('algebraic_right(' in b for b in compiled.values()):out.insert(1,ALGEBRAIC_RIGHT)
     if any('leading_zeros(' in b for b in compiled.values()):out.insert(1,LEADING_ZEROS)

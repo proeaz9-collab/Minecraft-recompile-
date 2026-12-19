@@ -193,6 +193,19 @@ against QEMU. `bash examples/test_ppu_reference.sh rotword` compiles original
 C and compares its translated output with independent
 PowerPC execution under QEMU, not physical hardware.
 
+### PPE integer division
+
+The AOT translator accepts `divw`, `divwu`, `divd` and `divdu`, including
+overflow-enable and record forms. It preserves carry and sticky summary
+overflow and never performs an invalid signed host division. Where the
+PPE leaves a result undefined, this profile uses a zero quotient; the
+upper word of 32-bit quotients is zero, and a word record compares the
+low word as signed. Those choices are not a hardware guarantee. Run
+`bash examples/test_ppu_reference.sh divide` to compare the original C
+guest against independent PPC64 execution under QEMU. References:
+[PowerPC User ISA, integer divide](https://powerpc.dev/general/PPC_Vers202_Book1_public.pdf#page=68),
+[IBM divd](https://www.ibm.com/docs/en/aix/7.1.0?topic=set-divd-divide-double-word-instruction).
+
 ### PPE cache-block zero
 
 `dcbz` zeros the containing **128-byte** cache block in this Cell PPE

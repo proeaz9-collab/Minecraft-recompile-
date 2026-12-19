@@ -11,8 +11,9 @@ case "${1:-}" in
     cache-zero) fixture=examples/cache_zero_guest.c; label="PPE cache-block zeroing" ;;
     clz) fixture=examples/clz_guest.c; label="count leading zeros" ;;
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
+    divide) fixture=examples/divide_guest.c; label="signed and unsigned integer division" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|atomics|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -44,6 +45,12 @@ if [[ "${1:-}" == endian ]]; then
 fi
 if [[ "${1:-}" == cache-zero ]]; then
     test "$(grep -Ec '^[[:space:]]*dcbz[[:space:]]' "$d/guest.s")" -eq 2
+fi
+if [[ "${1:-}" == divide ]]; then
+    for op in divw divwu divd divdu;do
+        grep -Eq "^[[:space:]]$op[[:space:]]" "$d/guest.s"
+    done
+    grep -Eq '^[[:space:]]*divdo[.][[:space:]]' "$d/guest.s"
 fi
 "$as" -a64 -o "$d/guest.o" "$d/guest.s"
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"
