@@ -1,14 +1,19 @@
-"""Original public-group SPU fixture with GET, vector add, PUT and exit."""
+"""Original public-group SPU fixtures with GET, data updates, PUT and exit."""
 from pathlib import Path
 import sys
 from make_spu_run_fixture import build,il,rr
+from make_spu_selection_fixture import imm
+from make_spu_shuffle_fixture import shufb
+
+def get_code():
+    # Guest arguments supply guest effective addresses via preferred words.
+    return [il(7,0x100),rr(0x10d,7,16),rr(0x10d,3,18),
+            il(8,16),rr(0x10d,8,19),il(9,1),rr(0x10d,9,20),
+            il(10,0x40),rr(0x10d,10,21)]
 
 def encode(mode):
     delta=100 if mode=="narrow" else 7
-    # Guest arguments supply guest effective addresses via preferred words.
-    code=[il(7,0x100),rr(0x10d,7,16),rr(0x10d,3,18),
-          il(8,16),rr(0x10d,8,19),il(9,1),rr(0x10d,9,20),il(10,0x40),rr(0x10d,10,21),
-          rr(0x1a0,11,7),il(12,delta),rr(0xc0,11,11,12),rr(0x120,11,7)]
+    code=get_code()+[rr(0x1a0,11,7),il(12,delta),rr(0xc0,11,11,12),rr(0x120,11,7)]
     if mode=="narrow":
         code += [il(7,0x104),rr(0x10d,7,16),il(8,4),rr(0x10d,8,19)]
     code += [rr(0x10d,4,18),il(10,0x20),rr(0x10d,10,21)]
@@ -17,7 +22,20 @@ def encode(mode):
     code.extend([rr(0x10d,11,28),0x102])
     return code
 
+def encode_insert(fail):
+    code=get_code()+[
+        rr(0x1a0,11,7), il(13,0x0be9),
+        rr(0x1f4,14,7,1), shufb(11,13,11,14),  # byte 1
+        il(12,7), rr(0x1d5,14,7,12), shufb(11,13,11,14),  # aligned bytes 6-7
+        imm(0x208,13,0x89ab), imm(0x304,13,0xcdef), il(12,0x110),
+        rr(0x1f6,14,12,(-3)&127), shufb(11,13,11,14),   # bytes 12-15
+        rr(0x120,11,7), rr(0x10d,4,18), il(10,0x20), rr(0x10d,10,21),
+    ]
+    return code+([0xffffffff] if fail else [rr(0x10d,11,28),0x102])
+
 if __name__=='__main__':
     d=Path(sys.argv[1])
     for name in ('whole','narrow','late','limit'):
         d.joinpath(name+'.elf').write_bytes(build(encode(name)))
+    for name in ('insert','insertlate'):
+        d.joinpath(name+'.elf').write_bytes(build(encode_insert(name=='insertlate')))

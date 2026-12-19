@@ -758,3 +758,15 @@ all eight resulting mailbox words, including the unchanged neighboring
 bytes. The Cell suite also tests each form across every encoded offset,
 with address wrap and register aliasing. Apple and Minecraft execution
 remain unverified.
+
+52. **Local integration: a compiled PPU guest drives SPU scalar insertion.**
+The original C PPU guest compiled and linked with the pinned public
+PSL1GHT fixture now runs two ordinary SPU ELF workers via LV2. The first
+worker updates a guest quadword through DMA. The second reads the staged
+quadword, replaces a byte, halfword and word through insertion controls
+and `shufb`, then writes the full quadword back. The PPU checks each
+result word, its surrounding guards, the original thread's modeled
+exit result and the second thread's result. A late SPU fault after staging
+the inserted bytes must leave guest memory and its reservation unchanged.
+Run `HB_GROUP_CASE=dma bash examples/test_spu_groups.sh` with the pinned
+SDK cache. This change does not verify iOS or retail game execution.
