@@ -196,8 +196,23 @@ memory and flip between two explicitly registered pixel ranges. The bounded
 HLE snapshots 16×9 actual BE A8R8G8B8 pixels per flip; Metal blits the scaled
 pixels, not a host-generated fixture. The simulator harness holds the guest
 between flip calls to capture each. `scanout-{2,5}.png` and
-`scanout-sequence.json` belong to this third original guest. The triangle
-renderer is not connected to these local-memory display surfaces yet.
+`scanout-sequence.json` belong to this third original guest. This fixture is
+a separate Simulator phase; it is not the generated Cell Valley device IPA.
+
+On Linux, produce and reconsume the same artifact used by the Simulator job:
+```bash
+out="$(mktemp -d)"
+HB_SCANOUT_OUTPUT="$out/scanout.elf" bash examples/test_psl1ght.sh
+bash examples/test_scanout_target.sh "$out/scanout.elf"
+```
+To run the translated probes on another Linux target, set
+`HB_ABI_TEST_CC` to a cross-compiler wrapper (including target linker/sysroot
+options when needed) and `HB_ABI_TEST_RUNNER` to its runner, e.g. `qemu-aarch64`
+for a static ARM64 host binary. The compiler for the original PowerPC guest and
+the native PSL1GHT post-link utility are unchanged. These two variables also
+apply to the other `compiler-abi` scripts named in the workflow. This verifies
+the original ELF and its portable eight-flip output; only Xcode can execute the
+actual Simulator/Metal phase, and that is not a physical iPhone test.
 
 **Local NV4097 target-0 experiment.** A separate narrow decoder can clear
 and rasterize opaque, flat-color, pretransformed guest array triangles into

@@ -2,6 +2,7 @@
 # Linux, original program and verified public open-source source files only.
 set -euo pipefail
 cd "$(dirname "$0")/.."; root="$PWD"; d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+source examples/abi_target.sh
 sdk="${HB_PSL1GHT_CACHE:-$d/upstream}"
 python3 -B tools/fetch_psl1ght_fixture.py "$sdk"
 sdk="$(cd "$sdk" && pwd)"
@@ -23,9 +24,9 @@ done
 sha256sum homebrew.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" homebrew.elf --entry-format opd32 --bind-sysfs -o program.c
 sha256sum -c unchanged
-"${HB_FS_TEST_CC:-${CC:-cc}}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
+"${HB_FS_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
     program.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf}.c "$root/examples/psl1ght_fs_probe.c" -o run
-if [[ -n "${HB_FS_TEST_RUNNER:-}" ]];then "$HB_FS_TEST_RUNNER" ./run;else ./run;fi
+if [[ -n "${HB_FS_TEST_RUNNER:-}" ]];then "$HB_FS_TEST_RUNNER" ./run;else hb_abi_run ./run;fi
 python3 -B "$root/examples/check_psl1ght_layout.py" homebrew.elf
 if [[ -n "${HB_FS_TEST_OUTPUT:-}" ]];then cp homebrew.elf "$HB_FS_TEST_OUTPUT";fi
 
@@ -39,10 +40,10 @@ cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" -I"$sdk/ppu/sprx/libgcm_sys
 "$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o geometry.o stubs.o gcm.o meta.o -o scene.elf
 ./postlink scene.elf
 python3 -B "$root/tools/ppu_aot.py" scene.elf --entry-format opd32 --bind-homebrew -o scene.c
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+"${HB_ABI_TEST_CC:-${CC:-cc}}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
     scene.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_gcm_probe.c" -lm -o gcm_guest
-./gcm_guest
+hb_abi_run ./gcm_guest
 
 # A third ordinary ELF uses precisely the same upstream stubs to scan out
 # CPU-written initial pixels and local queued RSX operations. No game
@@ -53,10 +54,10 @@ python3 -B "$root/tools/ppu_aot.py" scene.elf --entry-format opd32 --bind-homebr
 "$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o scanout.o gcm.o meta.o -o scanout.elf
 ./postlink scanout.elf
 python3 -B "$root/tools/ppu_aot.py" scanout.elf --entry-format opd32 --bind-homebrew -o scanout.c
-"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+"${HB_ABI_TEST_CC:-${CC:-cc}}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
     scanout.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_scanout_probe.c" -lm -o scanout
-./scanout
+hb_abi_run ./scanout
 if [[ -n "${HB_SCANOUT_OUTPUT:-}" ]]; then cp scanout.elf "$HB_SCANOUT_OUTPUT";fi
 
 # Fourth original ELF: verify CR-driven routes through the public homebrew CRT.
@@ -68,9 +69,9 @@ if [[ -n "${HB_SCANOUT_OUTPUT:-}" ]]; then cp scanout.elf "$HB_SCANOUT_OUTPUT";f
 sha256sum branch.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" branch.elf --entry-format opd32 -o branch.c
 sha256sum -c unchanged
-"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" \
+"${HB_ABI_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" \
     branch.c "$root/runtime/ppu.c" "$root/examples/run.c" -o branch
-[[ "$(./branch)" == 'status=0 r3=42' ]]
+[[ "$(hb_abi_run ./branch)" == 'status=0 r3=42' ]]
 echo 'Original CR branches passed through PSL1GHT startup: two allowed and two rejected cases, final guest result 42.'
 if [[ -n "${HB_BRANCH_OUTPUT:-}" ]];then cp branch.elf "$HB_BRANCH_OUTPUT";fi
 
@@ -85,9 +86,9 @@ for op in lhbrx lwbrx sthbrx stwbrx;do grep -Eq "[[:space:]]$op[.[:space:]]" le.
 sha256sum endian.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" endian.elf --entry-format opd32 --bind-sysfs -o endian.c
 sha256sum -c unchanged
-"${HB_ENDIAN_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" \
+"${HB_ENDIAN_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" \
     endian.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf}.c "$root/examples/endian_header_probe.c" -o endian
-if [[ -n "${HB_ENDIAN_TEST_RUNNER:-}" ]];then "$HB_ENDIAN_TEST_RUNNER" ./endian;else ./endian;fi
+if [[ -n "${HB_ENDIAN_TEST_RUNNER:-}" ]];then "$HB_ENDIAN_TEST_RUNNER" ./endian;else hb_abi_run ./endian;fi
 if [[ -n "${HB_ENDIAN_OUTPUT:-}" ]];then cp endian.elf "$HB_ENDIAN_OUTPUT";fi
 
 # One original program joins public sys_fs, sys_io and cellGcmSys together.
@@ -101,10 +102,10 @@ cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" -I"$sdk/ppu/sprx/libio" "$s
 sha256sum marker.elf > unchanged
 python3 -B "$root/tools/ppu_aot.py" marker.elf --entry-format opd32 --bind-homebrew -o marker.c
 sha256sum -c unchanged
-"${HB_MARKER_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+"${HB_MARKER_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
     marker.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,HostSurface}.c "$root/examples/psl1ght_marker_probe.c" -lm -o marker
-if [[ -n "${HB_MARKER_TEST_RUNNER:-}" ]];then "$HB_MARKER_TEST_RUNNER" ./marker;else ./marker;fi
+if [[ -n "${HB_MARKER_TEST_RUNNER:-}" ]];then "$HB_MARKER_TEST_RUNNER" ./marker;else hb_abi_run ./marker;fi
 if [[ -n "${HB_MARKER_OUTPUT:-}" ]];then cp marker.elf "$HB_MARKER_OUTPUT";fi
 
 # Public SPU group / DMA -> main-IO texture -> RSX draw -> public scanout.
@@ -119,11 +120,11 @@ python3 -B "$root/ios/spu_texture_assets.py" make-pack texture.hbpack
 sha256sum spu_texture.elf texture_worker.elf texture.hbpack > unchanged
 python3 -B "$root/tools/ppu_aot.py" spu_texture.elf --entry-format opd32 --bind-homebrew -o spu_texture.c
 sha256sum -c unchanged
-"${HB_SPU_TEXTURE_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+"${HB_SPU_TEXTURE_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
     spu_texture.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,HostSurface,SPUTextureHost}.c "$root/examples/psl1ght_spu_texture_probe.c" -lm -o spu_texture
 run_texture(){
-    if [[ -n "${HB_SPU_TEXTURE_RUNNER:-}" ]];then "$HB_SPU_TEXTURE_RUNNER" ./spu_texture "$@";else ./spu_texture "$@";fi
+    if [[ -n "${HB_SPU_TEXTURE_RUNNER:-}" ]];then "$HB_SPU_TEXTURE_RUNNER" ./spu_texture "$@";else hb_abi_run ./spu_texture "$@";fi
 }
 run_texture texture_worker.elf texture.hbpack
 HB_SPU_TEXTURE_FRAMES="${HB_SPU_TEXTURE_CONTROL_FRAMES:-}" run_texture texture_control.elf texture.hbpack --no-retarget
@@ -141,11 +142,11 @@ for mode in alpha bad_alpha;do
     sha256sum "$mode.elf" > unchanged
     python3 -B "$root/tools/ppu_aot.py" "$mode.elf" --entry-format opd32 --bind-homebrew -o "$mode.c"
     sha256sum -c unchanged
-    "${HB_ALPHA_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+    "${HB_ALPHA_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
         "$mode.c" "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
         "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,AlphaHost,HostSurface}.c "$root/examples/psl1ght_alpha_probe.c" -lm -o "$mode"
     args=()
     if [[ "$mode" == bad_alpha ]];then args+=(--bad-alpha);fi
-    if [[ -n "${HB_ALPHA_TEST_RUNNER:-}" ]];then "$HB_ALPHA_TEST_RUNNER" "./$mode" "${args[@]}";else "./$mode" "${args[@]}";fi
+    if [[ -n "${HB_ALPHA_TEST_RUNNER:-}" ]];then "$HB_ALPHA_TEST_RUNNER" "./$mode" "${args[@]}";else hb_abi_run "./$mode" "${args[@]}";fi
 done
 if [[ -n "${HB_ALPHA_TEST_OUTPUT:-}" ]];then cp alpha.elf bad_alpha.elf "$HB_ALPHA_TEST_OUTPUT/";fi

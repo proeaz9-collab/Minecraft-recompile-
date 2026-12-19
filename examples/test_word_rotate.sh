@@ -2,6 +2,7 @@
 # Compare every 64-bit result and complete CR to an independent PPC CPU.
 set -euo pipefail
 cd "$(dirname "$0")/.."; d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+source examples/abi_target.sh
 as="${PPC_AS:-powerpc64-linux-gnu-as}"; ld="${PPC_LD:-powerpc64-linux-gnu-ld}"; qemu="${QEMU_PPC64:-qemu-ppc64}"
 mode="${1:-rotates}"
 case "$mode" in
@@ -15,11 +16,11 @@ esac
 n="$(python3 "$gen" "$d/suite.s")"
 "$as" -a64 -o "$d/g.o" "$d/suite.s"; "$ld" -static -e rotate_suite "$d/g.o" -o "$d/g.elf"
 python3 -B tools/ppu_aot.py "$d/g.elf" -o "$d/g.c"
-"${HB_ORACLE_TEST_CC:-${CC:-cc}}" -std=c11 -Wall -Wextra -Werror -pedantic -I runtime runtime/ppu.c "$d/g.c" examples/word_rotate_dump.c -o "$d/aot"
+"${HB_ORACLE_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}" -std=c11 -Wall -Wextra -Werror -pedantic -I runtime runtime/ppu.c "$d/g.c" examples/word_rotate_dump.c -o "$d/aot"
 if [[ -n "${HB_ORACLE_TEST_RUNNER:-}" ]];then
     "$HB_ORACLE_TEST_RUNNER" "$d/aot" "$n" > "$d/aot.bin"
 else
-    "$d/aot" "$n" > "$d/aot.bin"
+    hb_abi_run "$d/aot" "$n" > "$d/aot.bin"
 fi
 # Reference-only adapter with Linux stdout/exit syscalls, not sent to the AOT.
 cat > "$d/ref.s" <<ASM

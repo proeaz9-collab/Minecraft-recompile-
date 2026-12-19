@@ -2,6 +2,7 @@
 # Real PPC64 ELFv2 from original C. Compare AOT execution with QEMU's PPC64 CPU.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source examples/abi_target.sh
 case "${1:-}" in
     fpu) fixture=examples/fpu_guest.c; label="scalar floating-point" ;;
     sra) fixture=examples/sra_guest.c; label="signed arithmetic shifts" ;;
@@ -17,7 +18,7 @@ trap 'rm -rf "$d"' EXIT
 clang="${PPC_CLANG:-clang}"
 as="${PPC_AS:-powerpc64-linux-gnu-as}"
 ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
-cc="${HB_REFERENCE_TEST_CC:-${CC:-cc}}"
+cc="${HB_REFERENCE_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}"
 qemu="${QEMU_PPC64:-qemu-ppc64}"
 "$clang" --target=powerpc64-linux-gnu -mabi=elfv2 -mcpu=970 -ffreestanding -O1 -g0 \
     -ffp-contract=off -fno-addrsig -fno-stack-protector -fno-pie \
@@ -48,7 +49,7 @@ python3 -B tools/ppu_aot.py "$d/guest.elf" -o "$d/guest.c"
 if [[ -n "${HB_REFERENCE_TEST_RUNNER:-}" ]];then
     translated="$("$HB_REFERENCE_TEST_RUNNER" "$d/native")"
 else
-    translated="$("$d/native")"
+    translated="$(hb_abi_run "$d/native")"
 fi
 [[ "$translated" == 'status=0 r3=42' ]]
 # Linux-only adapter for the independent CPU oracle. The recompiler never

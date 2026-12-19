@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source examples/abi_target.sh
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
 as="${PPC_AS:-powerpc64-linux-gnu-as}"
@@ -13,8 +14,8 @@ root="0x$("$nm" "$d/guest.elf" | awk '$3=="step_opd" {print $1}')"
 [[ "$root" =~ ^0x[[:xdigit:]]+$ ]]
 run() {
     python3 -B tools/ppu_aot.py "$d/guest.elf" --entry-format opd32 "$@" -o "$d/guest.c"
-    "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -Iruntime runtime/ppu.c "$d/guest.c" examples/run.c -o "$d/test"
-    "$d/test"
+    "${HB_ABI_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -Iruntime runtime/ppu.c "$d/guest.c" examples/run.c -o "$d/test"
+    hb_abi_run "$d/test"
 }
 result="$(run --opd32-root "$root")"
 [[ "$result" == 'status=0 r3=42' ]]

@@ -7,7 +7,8 @@ trap 'rm -rf "$d"' EXIT
 clang="${PPC_CLANG:-clang}"
 as="${PPC_AS:-powerpc64-linux-gnu-as}"
 ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
-host="${CC:-cc}"
+source examples/abi_target.sh
+host="${HB_ABI_TEST_CC:-${CC:-cc}}"
 for abi in 1 2; do
     "$clang" --target=powerpc64-linux-gnu -mabi="elfv$abi" -ffreestanding -O1 -g0 \
         -fno-addrsig -fno-stack-protector -fno-optimize-sibling-calls -fno-pie \
@@ -17,13 +18,13 @@ for abi in 1 2; do
     python3 -B tools/ppu_aot.py "$d/guest.elf" --code-symbol hb_reduce -o "$d/guest.c"
     "$host" -std=c11 -Wall -Wextra -Werror -pedantic -Iruntime \
         runtime/ppu.c "$d/guest.c" examples/run.c -o "$d/native"
-    result="$("$d/native")"
+    result="$(hb_abi_run "$d/native")"
     [[ "$result" == 'status=0 r3=42' ]]
     python3 -B tools/ppu_aot.py "$d/guest.elf" -o "$d/guest.c"
     "$host" -std=c11 -Wall -Wextra -Werror -pedantic -Iruntime \
         runtime/ppu.c "$d/guest.c" examples/run.c -o "$d/undeclared"
     set +e
-    result="$("$d/undeclared")"
+    result="$(hb_abi_run "$d/undeclared")"
     status=$?
     set -e
     [[ $status == 2 && "$result" == status=2\ r3=* ]]

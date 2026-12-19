@@ -149,8 +149,8 @@ code generation. Granting access to the filesystem of the computer is **not**
 part of this ABI.
 
 Run `bash examples/test_imports.sh` to assemble an original program whose
-only file operations go through its sectioned import table and compare four
-observable asset cases. Build a custom supported ELF with
+only file operations go through its sectioned import table and compare five
+observable asset cases, including a short read at either read call. Build a custom supported ELF with
 `HB_BIND_SYSFS=1` in addition to the appropriate entry options. The shipped
 scene uses this path to read its own bundle mesh. Valid dynamic PRXs, variable
 and TLS imports, stripped import-table discovery, other library versions and
