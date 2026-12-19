@@ -555,3 +555,27 @@ new proof counters and its source/palette preparation was verified locally.
 No VBlank, physical scanout fence, completed Metal present, Apple binary,
 iOS Simulator execution or Minecraft run is claimed. Hardware FIFO
 wait-flip commands and timing are not in this bounded profile.
+
+41. **Local: original PPU → SPU → PPU → color pipeline.**
+An opt-in build of the native host runs a tiny authored PPC64 guest
+containing an authored readable SPU ELF. It sends an aligned sixteen-byte
+effective address to the SPU's mailbox. The SPU does one MFC GET,
+transforms four words and does one MFC PUT. The PPU checks every returned
+word and uses the first one as an actual clear color. No test substitutes
+a host-provided result for the SPU interpreter.
+
+The opt-in diagnostic adapter stages its one bounded GET/PUT pair, then
+commits to guest RAM only after the expected STOP and mailbox reply. Bad
+ELF, size, alignment or permissions, overlap, invalid or repeated DMA,
+missing PUT, wrong reply/stop, late instruction fault, stall and budget
+exhaustion cannot commit staged data. At most one diagnostic job per host
+tick, with a fixed 256-instruction SPU budget. The default host does not
+expose the operation. This is not LV2 SPU thread/group support, an SDK
+libspurs implementation or a public guest ABI.
+
+Examples/test_spu_job.sh verified 14 modes with four runs each on x86-64
+Linux and AArch64 Linux under QEMU. Both original ELFs were identical
+between hosts; default-host rejection, 45 unit tests and existing host and
+SPU runtime tests passed. The optional iOS source-preparation path builds
+the exact same fixtures without Apple tooling. Actual Apple build,
+Simulator/device run and Minecraft remain unverified.

@@ -2,6 +2,9 @@
 #include "RSXClear.h"
 #include "ppu_lv2.h"
 #include <math.h>
+#ifdef HB_TEST_SPU
+#include "hb_spu_job.h"
+#endif
 
 enum { HB_FIFO_MAX = 32 };
 typedef struct {
@@ -10,6 +13,9 @@ typedef struct {
     HbPadService *pad;
     HBRSXQueue *queue;
     HBGuestEffects pending;
+#ifdef HB_TEST_SPU
+    bool spu_used;
+#endif
 } HBTick;
 
 static unsigned quantize(float v) {
@@ -61,6 +67,12 @@ static int bridge_dispatch(PpuState *s, void *context) {
         case HB_SC_PRESENT:
             if(tick->queue->bound && !consume(tick,s))return PPU_SYSCALL;
             return PPU_YIELD;
+#ifdef HB_TEST_SPU
+        case HB_SC_SPU_JOB:
+            if(tick->spu_used){s->r[3]=HB_SPU_JOB_ARGS;return PPU_OK;}
+            tick->spu_used=true;
+            s->r[3]=hb_spu_job(s,s->r[3],s->r[4],s->r[5]);return PPU_OK;
+#endif
         case HB_SC_INPUT:
             s->r[3]=tick->input;
             return PPU_OK;

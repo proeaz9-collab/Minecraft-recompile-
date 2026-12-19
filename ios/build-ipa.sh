@@ -17,6 +17,19 @@ elf="${HB_ELF:-$tmp/demo.elf}"
 entry_format="${HB_ENTRY_FORMAT:-auto}"
 bind_sysfs="${HB_BIND_SYSFS:-0}"
 bind_homebrew="${HB_BIND_HOMEBREW:-0}"
+spu_demo="${HB_SPU_DEMO:-0}"
+spu_prepare="${HB_SPU_PREPARE_ONLY:-0}"
+if [[ "$spu_prepare" == 1 && "$spu_demo" != 1 ]];then
+    echo 'HB_SPU_PREPARE_ONLY requires HB_SPU_DEMO=1' >&2;exit 2
+fi
+if [[ "$spu_demo" == 1 ]];then
+    if [[ -n "${HB_ELF:-}${HB_OPD32_ROOTS:-}" || "${HB_SCENE_DEMO:-0}" == 1 ||
+          "${HB_MARKER_DEMO:-0}" == 1 || "${HB_STATIC_TLS:-0}" == 1 ]];then
+        echo 'SPU probe is a dedicated original fixture, not a profile for external ELFs.' >&2;exit 2
+    fi
+    entry_format=auto;bind_sysfs=0;bind_homebrew=0
+    python3 -B ios/make_spu_job_demo.py "$elf" --spu-elf "$tmp/spu.elf"
+fi
 marker_demo="${HB_MARKER_DEMO:-0}"
 marker_prepare="${HB_MARKER_PREPARE_ONLY:-0}"
 if [[ "$marker_prepare" == 1 && "$marker_demo" != 1 ]];then
@@ -29,7 +42,7 @@ if [[ "$marker_demo" == 1 ]];then
     entry_format=opd32;bind_homebrew=1
     python3 -B ios/marker_assets.py "$elf" "$app"
 fi
-if [[ -z "${HB_ELF:-}" ]]; then
+if [[ -z "${HB_ELF:-}" && "$spu_demo" != 1 ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
@@ -45,6 +58,12 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$spu_prepare" == 1 ]];then
+    mkdir "$out/spu-prepared"
+    install -m 644 "$tmp/guest.c" "$elf" "$tmp/spu.elf" "$out/spu-prepared"
+    printf '%s\n' 'Prepared original PPU/SPU inputs and translated C only: no Apple binary or IPA.'
+    exit 0
+fi
 if [[ "$marker_prepare" == 1 ]];then
     mkdir "$out/marker-prepared"
     install -m 644 "$tmp/guest.c" "$app/marker.rgb" "$app/marker-manifest.json" "$out/marker-prepared"
@@ -70,11 +89,19 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_pad.c -o "$tmp/ppu-pad.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXArrays.c -o "$tmp/arrays.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXQueue.c -o "$tmp/queue.o"
-"$cc" "${args[@]}" -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
+extra_objects=();bridge_flags=()
+if [[ "$spu_demo" == 1 ]];then
+    bridge_flags=(-DHB_TEST_SPU)
+    for unit in spu spu_elf hb_spu_job;do
+        "$cc" "${args[@]}" -std=c11 -c "runtime/cell/$unit.c" -o "$tmp/$unit.o"
+        extra_objects+=("$tmp/$unit.o")
+    done
+fi
+"$cc" "${args[@]}" ${bridge_flags[@]+"${bridge_flags[@]}"} -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
+"$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
@@ -84,6 +111,8 @@ fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
 if [[ "$marker_demo" == 1 ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.marker "$app/Info.plist"
+elif [[ "$spu_demo" == 1 ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.spu "$app/Info.plist"
 fi
 if [[ "$platform" == iphonesimulator ]]; then
     plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"

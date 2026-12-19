@@ -235,3 +235,23 @@ Linux preparation, without producing an Apple binary:
 
 The marker-prepared subdirectory contains source and data, not an IPA.
 Synthetic screen/layout checks do not substitute for a Simulator run.
+
+### Original PPU-to-SPU diagnostic
+
+The project-local diagnostic is disabled in all default app builds. It
+uses only built-in original fixtures and refuses an external HB_ELF.
+
+Linux source preparation:
+
+    HB_SPU_DEMO=1 HB_SPU_PREPARE_ONLY=1 bash ios/build-ipa.sh build/spu-prep
+
+The spu-prepared output is two original ELFs and generated C, not an
+Apple executable. Run examples/test_spu_job.sh for the complete portable
+integration and failure tests.
+
+On macOS with Xcode, build the dedicated Simulator app:
+
+    HB_SPU_DEMO=1 HB_TARGET=simulator bash ios/build-ipa.sh build/spu-simulator
+
+The diagnostic guest should report 42 and its color clear after the
+SPU sends transformed data back. This path is not a public SPU API.
