@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 source examples/abi_target.sh
 case "${1:-}" in
     fpu) fixture=examples/fpu_guest.c; label="scalar floating-point" ;;
+    single-float) fixture=examples/single_float_guest.c; label="scalar single-precision arithmetic" ;;
     fused) fixture=examples/fused_guest.c; label="fused double-precision multiply-add/subtract" ;;
     sra) fixture=examples/sra_guest.c; label="signed arithmetic shifts" ;;
     cr) fixture=examples/cr_branch_homebrew.c; label="condition-register-controlled branches" ;;
@@ -14,7 +15,7 @@ case "${1:-}" in
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     divide) fixture=examples/divide_guest.c; label="signed and unsigned integer division" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|fused|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|single-float|fused|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -24,7 +25,7 @@ ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
 cc="${HB_REFERENCE_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}"
 qemu="${QEMU_PPC64:-qemu-ppc64}"
 contract=off
-if [[ "${1:-}" == fused ]];then contract=fast;fi
+if [[ "${1:-}" == fused || "${1:-}" == single-float ]];then contract=fast;fi
 "$clang" --target=powerpc64-linux-gnu -mabi=elfv2 -mcpu=970 -ffreestanding -O1 -g0 \
     -ffp-contract="$contract" -fno-addrsig -fno-stack-protector -fno-pie \
     -S "$fixture" -o "$d/guest.s"
@@ -57,6 +58,11 @@ if [[ "${1:-}" == divide ]]; then
 fi
 if [[ "${1:-}" == fused ]];then
     for op in fmadd fmsub fnmadd fnmsub;do
+        grep -Eq "^[[:space:]]*$op[[:space:]]" "$d/guest.s"
+    done
+fi
+if [[ "${1:-}" == single-float ]];then
+    for op in fadds fsubs fmuls fdivs fmadds fmsubs fnmadds fnmsubs;do
         grep -Eq "^[[:space:]]*$op[[:space:]]" "$d/guest.s"
     done
 fi

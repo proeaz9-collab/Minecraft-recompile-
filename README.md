@@ -96,12 +96,26 @@ instructions run through the independent PowerPC64 CPU both return 42.
 
 `fmadd`, `fmsub`, `fnmadd` and `fnmsub` use one binary64 rounding in the
 ordinary nearest-even profile. Negated forms negate the rounded numeric
-result. This does not add FPSCR controls, floating record forms, binary32
-fused operations or guarantees for NaN payloads. Link generated C using
+result. This does not add FPSCR controls, floating record forms or
+guarantees for NaN payloads. Link generated C using
 these instructions with the host math library (`-lm` on Linux). Run
 `bash examples/test_ppu_reference.sh fused` for the independent PowerPC
 comparison, including a cancellation result that is lost by separate
 multiply and add. See [IBM's floating multiply-add reference](https://www.ibm.com/docs/en/aix/7.3.0?topic=set-fmadd-fma-floating-multiply-add-instruction).
+
+### Single-precision PPE arithmetic
+
+The non-record binary32 add, subtract, multiply, divide and fused forms
+round to binary32 before widening the result into an FPR. Finite operands
+must already be representable as binary32; an out-of-profile operand stops
+with `PPU_FP_FORMAT` rather than silently rounding an input. Use the guest
+`frsp` instruction for an explicit narrowing conversion. This implements
+the default numeric mode, not FPSCR flags, alternate rounding or traps.
+Linux hosts using fused operations link with `-lm`.
+
+`bash examples/test_ppu_reference.sh single-float` independently checks
+a compiler-produced PPC64 ELF for ties, subnormal products and fusion.
+See [Power ISA v2.03, section 4.3.5.1](https://powerpc.dev/general/PowerISA_203_Final_Public.pdf#page=119).
 
 ### Cooperative PPU atomics
 

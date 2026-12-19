@@ -25,6 +25,38 @@ static inline uint64_t ppu_fma64(uint64_t raw_a,uint64_t raw_c,uint64_t raw_b,
     /* Negate after rounding, without deliberately flipping a NaN sign. */
     return ppu_fbits(negate && !isnan(result) ? -result : result);
 }
+static inline int ppu_f32_operand(uint64_t raw,float *out) {
+    const double value=ppu_f64(raw);
+    const int finite=isfinite(value);
+    /* Reject the out-of-profile cases before any overflowing C conversion. */
+    if(finite && (value>FLT_MAX || value< -FLT_MAX)) return PPU_FP_FORMAT;
+    const float f=(float)value;
+    if(finite && (double)f!=value) return PPU_FP_FORMAT;
+    *out=f;
+    return PPU_OK;
+}
+static inline int ppu_f32_binary(uint64_t raw_a,uint64_t raw_b,unsigned opcode,uint64_t *out) {
+    float a,b,r;
+    if(ppu_f32_operand(raw_a,&a) || ppu_f32_operand(raw_b,&b)) return PPU_FP_FORMAT;
+    switch(opcode) {
+    case 18:r=a/b;break;
+    case 20:r=a-b;break;
+    case 21:r=a+b;break;
+    case 25:r=a*b;break;
+    default:return PPU_FP_FORMAT;
+    }
+    *out=ppu_fbits((double)r);
+    return PPU_OK;
+}
+static inline int ppu_fma32(uint64_t raw_a,uint64_t raw_c,uint64_t raw_b,
+                            int subtract,int negate,uint64_t *out) {
+    float a,c,b;
+    if(ppu_f32_operand(raw_a,&a) || ppu_f32_operand(raw_c,&c) ||
+       ppu_f32_operand(raw_b,&b)) return PPU_FP_FORMAT;
+    const float r=fmaf(a,c,subtract && !isnan(b) ? -b : b);
+    *out=ppu_fbits((double)(negate && !isnan(r) ? -r : r));
+    return PPU_OK;
+}
 static inline uint64_t ppu_fctiwz(double v) {
     /* Power defines low 32 result bits; pick a stable fill for undefined upper bits. */
     uint32_t low;

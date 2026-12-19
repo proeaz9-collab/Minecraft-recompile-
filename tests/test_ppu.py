@@ -314,8 +314,39 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(self.run_guest(fused(28,largest,2,largest)),(0,0x7fefffffffffffff))
         with self.assertRaisesRegex(InputError,'floating record'):
             generate(fused(29,a,c,-1,rc=1))
-        with self.assertRaises(InputError):
-            generate(fused(29,a,c,-1,primary=59)) # no single-precision fused profile
+        with self.assertRaisesRegex(InputError,'floating record'):
+            generate(fused(29,a,c,-1,rc=1,primary=59))
+
+    def test_scalar_single_precision_rounds_and_rejects_out_of_profile_input(self):
+        def one(op,a,b,c=0,narrow=False,rc=0,reserved=0):
+            fB=0 if op==25 else 2
+            fC=3 if op>=25 else 0
+            opword=(59<<26)|(1<<21)|(1<<16)|(fB<<11)|(fC<<6)|(op<<1)|rc|reserved
+            prog=[d(15,4,0,2),d(50,1,4,0),d(50,2,4,8),d(50,3,4,16)]
+            if narrow:prog += [(63<<26)|(1<<21)|(1<<11)|(12<<1)] # frsp f1,f1
+            prog += [opword,d(54,1,4,24),d(58,3,4,24),BLR]
+            return fixture(prog,struct.pack('>ddd',a,b,c))
+        for op,a,b,c,expected in (
+            (21,1.0+2**-23,2**-24,0,1.0+2**-22),
+            (20,1.0+2**-23,2**-24,0,1.0),
+            (25,2**-149,0,3.0,3*2**-149),
+            (18,7.0,3.0,0,float.fromhex('0x1.2aaaaap1')),
+            (29,1+2**-13,-1.0,1-2**-13,-2**-26),
+            (31,1+2**-13,-1.0,1-2**-13,2**-26),
+            (30,1.0,1.0,1.0,-0.0),
+        ):
+            with self.subTest(op=op,expected=expected):
+                want=int.from_bytes(struct.pack('>d',expected),'big')
+                self.assertEqual(self.run_guest(one(op,a,b,c)),(0,want))
+        for bad in (1.0+2**-24,2**-150,float.fromhex('0x1.fffffffffffffp1023')):
+            self.assertEqual(self.run_guest(one(21,bad,1.0))[0],8)
+        self.assertEqual(self.run_guest(one(21,1.0+2**-24,1.0,narrow=True)),
+                         (0,0x4000000000000000))
+        self.assertEqual(self.run_guest(one(29,1.0,0.0,1.0+2**-24))[0],8)
+        with self.assertRaisesRegex(InputError,'floating record'):
+            generate(one(21,1.0,1.0,rc=1))
+        with self.assertRaisesRegex(InputError,'reserved floating arithmetic field'):
+            generate(one(21,1.0,1.0,reserved=1<<6))
 
     def test_fcmpu_unordered_and_toward_zero(self):
         addr=d(15,4,0,2)

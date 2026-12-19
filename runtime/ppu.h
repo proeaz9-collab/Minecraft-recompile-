@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "cell/spu_groups.h"
-enum { PPU_OK=0, PPU_BUDGET=1, PPU_BAD_PC=2, PPU_MEMORY=3, PPU_ALLOC=4, PPU_SYSCALL=5, PPU_YIELD=6, PPU_STATE=7 };
+enum { PPU_OK=0, PPU_BUDGET=1, PPU_BAD_PC=2, PPU_MEMORY=3, PPU_ALLOC=4, PPU_SYSCALL=5, PPU_YIELD=6, PPU_STATE=7, PPU_FP_FORMAT=8 };
 enum { PPU_X=1, PPU_W=2, PPU_R=4, PPU_SEG_MAX=64 };
 typedef struct { uint32_t base, size; unsigned flags; uint8_t *bytes; unsigned lv2_heap; } PpuRegion;
 typedef struct {

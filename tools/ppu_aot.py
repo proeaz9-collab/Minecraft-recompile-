@@ -227,18 +227,23 @@ def translate(pc,w):
         return straight(body)
     if 48<=op<=55:
         return fp_memory(8 if op&2 else 4,bool(op&4),bool(op&1),f'{z}+{u64(signed(imm,16))}')
-    if op==63:
+    if op in (59,63):
         xo=(w>>1)&1023; xa=(w>>1)&31; frc=(w>>6)&31
         ft=f's->f[{rt}]';fa=f's->f[{ra}]';fb=f's->f[{rb}]';fc=f's->f[{frc}]'
         if rc:fail('floating record and FPSCR modes unsupported')
         if xa in (28,29,30,31):
             subtract=int(xa in (28,30)); negate=int(xa in (30,31))
+            if op==59:
+                return straight(f'if(ppu_fma32({fa},{fc},{fb},{subtract},{negate},&{ft}))return PPU_FP_FORMAT;')
             return straight(f'{ft}=ppu_fma64({fa},{fc},{fb},{subtract},{negate});')
         if xa in (18,20,21,25):
             if (rb if xa==25 else frc):fail('reserved floating arithmetic field')
-            sym={18:'/',20:'-',21:'+',25:'*'}[xa]
             other=fc if xa==25 else fb
+            if op==59:
+                return straight(f'if(ppu_f32_binary({fa},{other},{xa},&{ft}))return PPU_FP_FORMAT;')
+            sym={18:'/',20:'-',21:'+',25:'*'}[xa]
             return straight(f'{ft}=ppu_fbits(ppu_f64({fa}){sym}ppu_f64({other}));')
+        if op==59:fail('unsupported single-precision floating opcode')
         if xo==0 and not rt&3:
             return straight(f'ppu_fcmpu(s,{rt>>2},{fa},{fb});')
         if ra==0 and xo in (12,15,40,72,136,264,846):
