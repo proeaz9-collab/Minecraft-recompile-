@@ -33,6 +33,10 @@ jobs:
           python3 -B -m unittest discover -s tests -v
           sh runtime/cell/test.sh
           bash ios/test-host.sh
+      - name: Install independent PowerPC cross assembly and link tools
+        run: sudo apt-get update && sudo apt-get install -y clang binutils-powerpc64-linux-gnu
+      - name: Translate and run compiler-generated PowerPC64 ELFv1 and ELFv2
+        run: bash examples/test_compiled_guest.sh
   ipa:
     runs-on: macos-15
     timeout-minutes: 20

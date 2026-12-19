@@ -21,7 +21,7 @@ Expected output: `status=0 r3=42`. The guest runs a real integer loop, writes an
 
 The translator discovers direct control flow from the entry, decodes the guest instructions at build time and emits C operations for each reachable PC. A C compiler turns that translation into native code for the chosen host (Apple clang for iOS arm64). A PC switch dispatches between **already translated** operations, not guest opcodes. Changing the ELF requires a rebuild. Programs using indirect branch destinations can declare known additional executable addresses at build time (e.g. `--code-entry 0x10034`), or get an explicit PC fault when jumping to code not already translated. The host can set a finite execution budget and attach an explicit syscall callback with `ppu_guest_run`. The convenience entry `ppu_demo_run` uses no guest services.
 
-Freestanding direct entries and three-word ELFv1 entry descriptors are accepted. The loader maps sparse PT_LOAD ranges, checks permissions, zero-fills BSS, initializes a one-MiB stack, and refuses dynamic/TLS inputs, overlapping ranges and writable executable segments. Limits: 8 MiB source file, 64 MiB mapped PT_LOAD data, 63 loadable segments, 131072 reachable instructions. A minimal host model, not a complete PS3 process ABI.
+Freestanding direct entries, three-word ELFv1 entry descriptors and static ELFv2 global entry points are accepted. The loader maps sparse PT_LOAD ranges, checks permissions, zero-fills BSS, initializes a one-MiB stack, and refuses dynamic/TLS inputs, overlapping ranges and writable executable segments. Limits: 8 MiB source file, 64 MiB mapped PT_LOAD data, 63 loadable segments, 131072 reachable instructions. A minimal host model, not a complete PS3 process ABI.
 
 ## iOS app, SPU and system library tests
 
@@ -56,3 +56,15 @@ CC='zig cc -target aarch64-linux-musl -static' PPU_TEST_RUNNER=qemu-aarch64   py
 This checks the generated AArch64 machine code under CPU emulation. It does
 not test the iPhone SDK build, Metal rendering, signing, or a physical device.
 The recompiler and the app still do not use JIT.
+
+### Compiler-generated PowerPC ELF integration test
+
+With Clang and GNU PowerPC64 binutils installed, run
+`bash examples/test_compiled_guest.sh`. It compiles the original
+[freestanding C example](examples/compiled_guest.c) into both readable
+big-endian ELFv1 and ELFv2, translates them, and verifies native results.
+The example makes a real indirect C function call as well as a loop through
+an array. The `--code-symbol hb_reduce` option resolves the static function
+symbol (including an ELFv1 descriptor) at build time. Without the declaration,
+the call faults rather than interpreting or generating code at runtime.
+Stripped inputs can use `--code-entry` instead when the entry is known.

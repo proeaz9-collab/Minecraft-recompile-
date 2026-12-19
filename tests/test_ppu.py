@@ -118,6 +118,34 @@ class PpuTests(unittest.TestCase):
         words=[d(14,3,0,1),d(11,0,3,0),0x4d820020,0x42800008,0xffffffff,
                d(14,3,0,42),BLR]
         self.assertEqual(self.run_guest(fixture(words)),(0,42))
+    def test_elfv2_global_entry_and_rotate(self):
+        # Fixed instruction emitted by clang: rldicl r3,r6,62,2.
+        raw=bytearray(fixture([d(14,6,0,168),0x78c3f082,BLR]))
+        struct.pack_into('>I',raw,48,2)
+        self.assertEqual(self.run_guest(raw),(0,42))
+        raw=bytearray(fixture([d(14,3,12,0),BLR]))
+        struct.pack_into('>I',raw,48,2)
+        self.assertEqual(self.run_guest(raw),(0,0x10000))
+        raw=bytearray(fixture([BLR],descriptor=True))
+        struct.pack_into('>I',raw,48,2)
+        with self.assertRaisesRegex(InputError,'aligned ELFv1 descriptor'):generate(raw)
+
+    def test_symbol_roots_for_elfv1_descriptor(self):
+        raw=bytearray(fixture([d(14,3,0,42),BLR],descriptor=True))
+        strtab=b'\0sample\0'
+        off=len(raw); raw.extend(strtab)
+        sym=len(raw); raw.extend(bytes(24)+struct.pack('>IBBHQQ',1,0x12,0,1,0x20000,24))
+        shoff=len(raw)
+        fmt='>IIQQQQIIQQ'
+        raw.extend(bytes(64)+struct.pack(fmt,0,3,0,0,off,len(strtab),0,0,1,0)
+                   +struct.pack(fmt,0,2,0,0,sym,48,1,1,8,24))
+        struct.pack_into('>Q',raw,40,shoff)
+        struct.pack_into('>HH',raw,58,64,3)
+        self.assertEqual(generate(raw,symbols=['sample']),generate(raw))
+        with self.assertRaisesRegex(InputError,'missing or ambiguous'):generate(raw,symbols=['missing'])
+        with self.assertRaisesRegex(InputError,'section table'):generate(raw[:shoff+70],symbols=['sample'])
+        raw[sym+24:sym+28]=bytes.fromhex('ffffffff')
+        with self.assertRaisesRegex(InputError,'name offset'):generate(raw,symbols=['sample'])
     def test_real_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             elf=Path(tmp)/'demo.elf'; c=Path(tmp)/'demo.c'

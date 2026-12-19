@@ -4,7 +4,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 | Area | Implemented in this checkpoint | Open work |
 |---|---|---|
-| PPU AOT | ELF64 BE PPC64 static direct entry or ELFv1 descriptor; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, basic 32/64-bit shifts and sign extension, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared entries), atomic reservation state, FPU/VMX, complete ABI, PRX/TLS and imports |
+| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor or ELFv2 global entry; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), atomic reservation state, FPU/VMX, complete ABI, PRX/TLS and imports |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Kernel page allocator, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries; standalone big-endian digital/analog CellPad report encoder | Guest module/PRX imports, threads, synchronization, filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
@@ -15,7 +15,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 20 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 22 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -23,3 +23,4 @@ State is based on observed tests, not planned support. The target title is **not
 5. Portable RSX/input/framebuffer/audio suite, including guest-generated output: `bash ios/test-host.sh`.
 6. Native PPU → sc → LV2 dispatch cross-module regression is included with the PPU suite.
 7. Verified 20 PPU cases using Zig 0.15.2 to cross-compile AArch64 Linux executables and QEMU user mode to execute them on an x86-64 host. The synthetic demo produced `status=0 r3=42`. Native Linux ARM64 workflow and unsigned iOS device-package workflow are separate checks.
+8. A separate acceptance script compiles original C to both PowerPC64 ELF ABIs, statically translates a real indirect function call, and checks return value 42 and a fault for undeclared targets.

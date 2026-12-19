@@ -31,7 +31,8 @@ def read_elf(raw):
     if (typ,machine,version,ehsize,phsize)!=(2,21,1,64,56) or not (1<=phnum<=256):
         raise InputError('expected static PPC64 ET_EXEC with ordinary program headers')
     if phoff<64 or phoff+phnum*phsize>len(raw):raise InputError('truncated program headers')
-    if (abi & 3) == 2:raise InputError('ELFv2 local entry ABI not implemented')
+    abi &= 3
+    if abi==3:raise InputError('unknown PPC64 ELF ABI')
     seg=[]; total=0
     for i in range(phnum):
         kind,flags,off,addr,_,n,m,align=struct.unpack_from('>IIQQQQQQ',raw,phoff+i*phsize)
@@ -52,12 +53,54 @@ def read_elf(raw):
             if s.flags & access == access and s.base<=addr and addr+n<=s.base+len(s.data):
                 return s.data[addr-s.base:addr-s.base+n]
         raise InputError(f'address 0x{addr:x} is not in a suitable file-backed segment')
-    toc=env=0
-    if not any(s.flags&1 and s.base<=entry<s.base+s.size for s in seg):
-        entry,toc,env=struct.unpack('>QQQ',fetch(entry,24,4))
-    if entry%4:raise InputError('misaligned entry')
-    fetch(entry,4,1)
-    return seg,entry,toc,env,fetch
+    def resolve(addr):
+        toc=env=0
+        if not any(s.flags&1 and s.base<=addr<s.base+s.size for s in seg):
+            if abi==2 or addr%8:
+                raise InputError('entry is neither executable code nor an aligned ELFv1 descriptor')
+            addr,toc,env=struct.unpack('>QQQ',fetch(addr,24,4))
+        if addr%4:raise InputError('misaligned entry')
+        fetch(addr,4,1)
+        return addr,toc,env
+    entry,toc,env=resolve(entry)
+    return seg,entry,toc,env,fetch,abi,resolve
+
+def symbol_roots(raw,names,resolve):
+    if not names:return []
+    # Optional link-time .symtab/.strtab input only; runtime never parses symbols.
+    shoff=struct.unpack_from('>Q',raw,40)[0]
+    entsize,count=struct.unpack_from('>HH',raw,58)
+    if not shoff or entsize!=64 or not count or shoff+entsize*count>len(raw):
+        raise InputError('code-symbol requires a normal ELF64 section table')
+    wanted={name.encode('utf-8'):set() for name in names}
+    maxlen=max(map(len,wanted))
+    if len(wanted)>256 or maxlen>255 or b'' in wanted:
+        raise InputError('invalid code-symbol count or length')
+    fmt='>IIQQQQIIQQ'
+    def section(i):return struct.unpack_from(fmt,raw,shoff+i*entsize)
+    for i in range(1,count):
+        _,kind,_,_,off,size,link,_,_,sym_stride=section(i)
+        if kind!=2:continue
+        if not (0<link<count) or sym_stride!=24 or size%sym_stride or off+size>len(raw):
+            raise InputError('malformed ELF symbol table')
+        _,string_kind,_,_,st_off,st_size,*_=section(link)
+        if string_kind!=3 or st_off+st_size>len(raw):raise InputError('malformed ELF string table')
+        strings=bytes(raw[st_off:st_off+st_size])
+        for pos in range(off,off+size,sym_stride):
+            nameoff,info,_,index,value,_=struct.unpack_from('>IBBHQQ',raw,pos)
+            if info&15!=2 or not (0<index<count):continue
+            if nameoff>=len(strings):raise InputError('invalid ELF function name offset')
+            end=strings.find(b'\0',nameoff,nameoff+maxlen+1)
+            if end<0:continue
+            name=strings[nameoff:end]
+            if name in wanted:wanted[name].add(value)
+    roots=[]
+    for name in names:
+        addresses=wanted[name.encode('utf-8')]
+        if len(addresses)!=1:raise InputError(f'missing or ambiguous function symbol {name!r}')
+        addr=next(iter(addresses))
+        roots.append(resolve(addr)[0])
+    return roots
 
 def signed(x,bits):
     return x-(1<<bits) if x & (1<<(bits-1)) else x
@@ -84,6 +127,11 @@ X_MEMORY = {
     407:(2,1,0,0), 439:(2,1,1,0), 21:(8,0,0,0), 53:(8,0,1,0),
     149:(8,1,0,0), 181:(8,1,1,0), 341:(4,0,0,1), 373:(4,0,1,1),
 }
+
+def power_mask(bits,first,last):
+    # The architectural range can cross bit zero.
+    return sum(1<<(bits-1-i) for i in range(bits)
+               if (first<=i<=last if first<=last else i>=first or i<=last))
 
 def translate(pc,w):
     op=w>>26; rt=(w>>21)&31; ra=(w>>16)&31; rb=(w>>11)&31; imm=w&65535
@@ -113,6 +161,22 @@ def translate(pc,w):
         sym={24:'|',25:'|',26:'^',27:'^',28:'&',29:'&'}[op]
         v=imm << (16 if op&1 else 0)
         return straight(f'{a}={t}{sym}{u64(v)};'+(cr0(a) if op>=28 else ''))
+    if op==30:
+        # MD/MDS bit offsets use the Power ISA numbering: bit zero is the MSB.
+        maskpos=((w>>6)&31)|((w&32))
+        kind=(w>>2)&7
+        if kind<=3:
+            sh=rb|((w&2)<<4)
+            mb,me=((maskpos,63),(0,maskpos),(maskpos,63-sh),(maskpos,63-sh))[kind]
+            mask=u64(power_mask(64,mb,me))
+            expr=f'rotate64({t},{sh})&{mask}'
+            if kind==3:expr=f'({a}&~{mask})|({expr})'
+        else:
+            xo=(w>>1)&15
+            if xo not in (8,9):fail('unsupported doubleword rotate')
+            mb,me=(maskpos,63) if xo==8 else (0,maskpos)
+            expr=f'rotate64({t},(unsigned)({b}&63))&{u64(power_mask(64,mb,me))}'
+        return straight(f'{a}={expr};'+(cr0(a) if rc else ''))
     if op==31:
         xo=(w>>1)&1023
         xo9=xo&511
@@ -204,6 +268,9 @@ static inline void set_cr(PpuState *s,unsigned field,uint64_t a,uint64_t b,unsig
  s->cr=(s->cr&~(15u<<shift))|(c<<shift);
 }
 """
+ROTATE64 = """static inline uint64_t rotate64(uint64_t x,unsigned n){
+ return (x<<n)|(x>>((64-n)&63));
+}"""
 SIGN_EXTEND = """static inline uint64_t sign_extend(uint64_t x,unsigned n){
  uint64_t bias=UINT64_C(1)<<(n-1), mask=(bias<<1)-1;
  return ((x&mask)^bias)-bias;
@@ -220,10 +287,10 @@ ADD_FLAGS = """static inline uint64_t add_flags(PpuState *s,uint64_t a,uint64_t 
  return result;
 }"""
 
-def generate(raw, extra_entries=()):
-    seg,entry,toc,env,fetch=read_elf(raw)
+def generate(raw, extra_entries=(), symbols=()):
+    seg,entry,toc,env,fetch,abi,resolve=read_elf(raw)
     if any(pc%4 for pc in extra_entries):raise InputError('misaligned extra code entry')
-    pending=deque([entry,*extra_entries]); compiled={}
+    pending=deque([entry,*extra_entries,*symbol_roots(raw,symbols,resolve)]); compiled={}
     while pending:
         pc=pending.popleft()
         if pc in compiled:continue
@@ -247,6 +314,7 @@ def generate(raw, extra_entries=()):
         out.append(f' if((rc=ppu_map(s,{ss.base}u,{ss.size}u,{ss.flags}u,{img},{len(ss.data)}u)))goto done;')
     out += [f' if((rc=ppu_map(s,{STACK}u,{STACK_SIZE}u,6,NULL,0)))goto done;',
             f' s->r[1]={u64(STACK+STACK_SIZE-0x100)};s->r[2]={u64(toc)};s->r[11]={u64(env)};',
+            f' s->r[12]={u64(entry if abi==2 else 0)};',
             f' s->pc={u64(entry)};s->lr={u64(RETURN)};rc=execute(s,budget,syscall,context);',
             ' if(result)*result=s->r[3];','done: ppu_drop(s);return rc;}',
             'int ppu_demo_run(uint64_t budget,uint64_t *result){return ppu_guest_run(budget,result,NULL,NULL);}', '']
@@ -255,6 +323,7 @@ def generate(raw, extra_entries=()):
         out[0]=PROLOGUE.split('static inline')[0]
     if any('sign_extend(' in b for b in compiled.values()):out.insert(1,SIGN_EXTEND)
     if any('add_flags(' in b for b in compiled.values()):out.insert(1,ADD_FLAGS)
+    if any('rotate64(' in b for b in compiled.values()):out.insert(1,ROTATE64)
     return '\n'.join(out)
 
 def main():
@@ -262,10 +331,12 @@ def main():
     ap.add_argument('elf',type=Path);ap.add_argument('-o','--output',type=Path,required=True)
     ap.add_argument('--code-entry', action='append', default=[], type=lambda s: int(s,0),
                     help='add a known indirect branch target at translation time; repeatable')
+    ap.add_argument('--code-symbol', action='append', default=[],
+                    help='add an indirect-call target by ELF function symbol; repeatable')
     args=ap.parse_args()
     try:
         with args.elf.open('rb') as f:raw=f.read(MAX_INPUT+1)
-        code=generate(raw,args.code_entry)
+        code=generate(raw,args.code_entry,args.code_symbol)
         args.output.write_text(code,encoding='utf-8')
     except (OSError,InputError) as exc:ap.exit(2,f'ppu-aot: {exc}\n')
 if __name__=='__main__':main()
