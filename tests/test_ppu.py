@@ -42,6 +42,28 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(self.run_guest(fixture([d(14,4,0,3),d(14,3,0,33),m(23,4,3,3,0,31),BLR])),
                          (0,6))
 
+    def test_condition_logic_aliasing_routing_and_reserved_fields(self):
+        def xl(t,a,b,x,tail=0):return 19<<26|t<<21|a<<16|b<<11|x<<1|tail
+        cmp0=0x2c040002
+        cmp1=cmp0|(1<<23)
+        # compare 2 with 2 (CR0 EQ), and 2 with 2 (CR1 EQ);
+        # xnor the two bits into CR0 EQ then move CR0 into CR7.
+        prog=[d(14,4,0,2),cmp0,cmp1,xl(2,2,6,289),xl(28,0,0,0),
+              (16<<26)|(12<<21)|(30<<16)|8,d(14,3,0,99),BLR]
+        self.assertEqual(self.run_guest(fixture([d(14,3,0,42)]+prog)),(0,42))
+        for bad in (xl(0,1,2,257,1),xl(1,0,0,0),xl(0,1,0,0),
+                    xl(0,0,1,0),xl(0,0,0,0,1)):
+            with self.assertRaises(InputError):
+                generate(fixture([bad,BLR]))
+
+    def test_mtocrf_single_field(self):
+        mt=(31<<26)|(3<<21)|(144<<1)
+        li, mf=d(14,3,0,-1),xo(3,0,0,19)
+        self.assertEqual(self.run_guest(fixture([li,mt|(1<<20)|(32<<12),mf,BLR])),(0,0xf00000))
+        for invalid in (0,3<<12,255<<12,(1<<12)|1,(1<<12)|(1<<11)):
+            with self.assertRaises(InputError):
+                generate(fixture([li,mt|(1<<20)|invalid,mf,BLR]))
+
     def test_signed_shift_edges_and_carry(self):
         get_xer=xo(3,1,0,339)
         base=[d(14,4,0,-8),d(14,5,0,32),xo(4,3,5,792)]

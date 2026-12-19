@@ -450,3 +450,27 @@ triples to QEMU, including every possible leading-bit position, recordings,
 nonrecording forms, high-word-only inputs, flagged and zero results. Both
 the x86-64 Linux target and the AArch64 Linux target under QEMU matched
 all cases. No broader special-register or retail compatibility is implied.
+
+35. **Local: word/doubleword arithmetic right shifts.** Support sraw, srawi,
+srad and sradi plus record forms: portable sign extension, CA and CR0.
+The translator matched QEMU's 970 CPU for 672 exact GPR/CR/XER cases on
+each of two Linux targets. Clang emitted all four forms in an original
+C fixture. The commit predates the condition-register work below.
+
+36. **Local: run condition-register-dependent branches in original
+homebrew.** Implement eight one-bit CR logical operations, whole-field
+mcrf and single-field mtocrf. Input bits are read before updating the
+destination, so operands may alias. Reserved encodings still fail.
+See [IBM PowerPC instruction reference](https://www.ibm.com/docs/vi/aix/7.1.0?topic=reference-appendix-f-powerpc-instructions).
+
+An original C decision routine uses two comparisons, condition logic,
+a field move and a branch; Clang generates a real mtocrf when restoring
+its nonvolatile CR field. Two allowed cases and two rejected cases must
+all route correctly to return 42. The same program works both with
+ordinary ELFv2 entry and the pinned PSL1GHT CRT/linker (OPD32) with no
+game inputs or private hooks. The exact latter ELF passes on x86-64
+Linux and emulated AArch64 Linux. Run examples/test_ppu_reference.sh cr,
+examples/test_word_rotate.sh cr and examples/test_psl1ght.sh. The
+differential suite matched 408 exact whole-CR/branch/XER triples against
+the QEMU PowerPC64 CPU on each target, and 43 unit tests passed.
+No iOS build, device execution or retail frame is claimed.

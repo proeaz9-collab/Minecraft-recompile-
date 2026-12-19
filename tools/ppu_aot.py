@@ -344,8 +344,10 @@ def translate(pc,w):
             fxm=(w>>12)&255
             if not fxm or fxm&(fxm-1):fail('mfocrf requires a single CR field')
             return straight(f'{t}=s->cr&UINT32_C({15<<(4*(fxm.bit_length()-1))});')
-        elif xo==144 and not (w&0x00100801): # mtcrf, not mtocrf
+        elif xo==144 and not (w&0x801): # mtcrf and mtocrf
             fxm=(w>>12)&255
+            if w&0x100000 and (not fxm or fxm&(fxm-1)):
+                fail('mtocrf requires a single CR field')
             mask=sum(15<<(i*4) for i in range(8) if fxm & (1<<i))
             return straight(f's->cr=(s->cr&~UINT32_C({mask}))|((uint32_t){t}&UINT32_C({mask}));')
         else:fail('unsupported op31')
@@ -362,6 +364,20 @@ def translate(pc,w):
         return memory(form,f'{z}+{u64(signed(imm&~3,16))}')
     if w==0x4c00012c:
         return straight('/* ordering is already serial in the homebrew runtime */')
+    if op==19:
+        xo=(w>>1)&1023
+        logic={257:'x&y',129:'x&(y^1u)',289:'(x^y)^1u',225:'(x&y)^1u',
+               33:'(x|y)^1u',449:'x|y',417:'x|(y^1u)',193:'x^y'}
+        if xo in logic:
+            if rc:fail('reserved condition-register logic bit')
+            dst,left,right=31-rt,31-ra,31-rb
+            body=f'uint32_t x=(s->cr>>{left})&1u,y=(s->cr>>{right})&1u;'
+            return straight(body+f's->cr=(s->cr&~UINT32_C({1<<dst}))|(({logic[xo]})<<{dst});')
+        if xo==0:
+            if rc or (rt&3) or (ra&3) or rb:fail('reserved mcrf bits')
+            dst,src=4*(7-(rt>>2)),4*(7-(ra>>2))
+            return straight(f'uint32_t field=(s->cr>>{src})&15u;'
+                            f's->cr=(s->cr&~UINT32_C({15<<dst}))|(field<<{dst});')
     if op in (16,18,19):
         link=f's->lr={u64(fall)};' if rc else ''
         if op not in (16,18):

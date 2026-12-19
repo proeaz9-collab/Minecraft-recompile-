@@ -57,3 +57,18 @@ python3 -B "$root/tools/ppu_aot.py" scanout.elf --entry-format opd32 --bind-home
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_scanout_probe.c" -lm -o scanout
 ./scanout
 if [[ -n "${HB_SCANOUT_OUTPUT:-}" ]]; then cp scanout.elf "$HB_SCANOUT_OUTPUT";fi
+
+# Fourth original ELF: verify CR-driven routes through the public homebrew CRT.
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -Dguest_entry=_initialize -S "$root/examples/cr_branch_homebrew.c" -o cr.s
+"$as" -a64 cr.s -o cr.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o cr.o meta.o -o branch.elf
+./postlink branch.elf
+sha256sum branch.elf > unchanged
+python3 -B "$root/tools/ppu_aot.py" branch.elf --entry-format opd32 -o branch.c
+sha256sum -c unchanged
+"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" \
+    branch.c "$root/runtime/ppu.c" "$root/examples/run.c" -o branch
+[[ "$(./branch)" == 'status=0 r3=42' ]]
+echo 'Original CR branches passed through PSL1GHT startup: two allowed and two rejected cases, final guest result 42.'
+if [[ -n "${HB_BRANCH_OUTPUT:-}" ]];then cp branch.elf "$HB_BRANCH_OUTPUT";fi

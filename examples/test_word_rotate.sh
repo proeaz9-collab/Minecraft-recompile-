@@ -7,8 +7,9 @@ mode="${1:-rotates}"
 case "$mode" in
   rotates) gen=examples/make_word_rotate_reference.py; label='word rotate/mask/insert and one-field CR reads'; width=16 ;;
   sra) gen=examples/make_sra_reference.py; label='arithmetic right shifts (result, full CR and XER)'; width=24 ;;
+  cr) gen=examples/make_cr_reference.py; label='condition-register logic and field moves (CR, branch, XER)'; width=24 ;;
   clz) gen=examples/make_clz_reference.py; label='word/doubleword leading zeros (result, full CR and XER)'; width=24 ;;
-  *) echo "usage: $0 [rotates|clz|sra]" >&2; exit 2 ;;
+  *) echo "usage: $0 [rotates|clz|sra|cr]" >&2; exit 2 ;;
 esac
 n="$(python3 "$gen" "$d/suite.s")"
 "$as" -a64 -o "$d/g.o" "$d/suite.s"; "$ld" -static -e rotate_suite "$d/g.o" -o "$d/g.elf"
