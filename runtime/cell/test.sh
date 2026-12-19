@@ -56,3 +56,8 @@ diff -u "$tmp/insert-expected" "$tmp/insert-report"
 if run "$tmp/spu-run" "$tmp/insert.elf" 47 > "$tmp/insert-short" 2> "$tmp/insert-short-log"; then exit 1; fi
 grep -q 'instruction budget exhausted' "$tmp/insert-short-log"
 echo 'spu-run: original SPU code inserts bytes in local memory and preserves neighbors'
+python3 -B ../../examples/make_spu_quad_fixture.py "$tmp/quad.elf"
+run "$tmp/spu-run" "$tmp/quad.elf" 13 > "$tmp/quad-report"
+printf 'mailbox: 0x71234567\nmailbox: 0x71234569\nstopped: 0x0102\n' > "$tmp/quad-expected"
+diff -u "$tmp/quad-expected" "$tmp/quad-report"
+echo 'spu-run: original SPU absolute, relative and indexed quadword loads/stores verified'

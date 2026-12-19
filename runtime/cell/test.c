@@ -73,6 +73,43 @@ static void test_ls(void) {
     assert(!memcmp(s.reg[3],expected,sizeof expected));
     assert(!memcmp(s.ls+256,data,sizeof data));
 }
+static uint32_t addr16(unsigned op,unsigned t,int displacement) {
+    assert(displacement%4==0);
+    return op<<21 | ((uint32_t)(displacement/4)&65535u)<<7 | t;
+}
+static void test_quad_addressing(void) {
+    static const uint8_t data[16]={0xde,0x34,0x56,0x78, 0x01,0x23,0x45,0x67,
+        0x10,0x20,0x30,0x40, 0xaa,0xbb,0xcc,0xdd};
+    static const uint32_t expected[4]={0xde345678u,0x01234567u,0x10203040u,0xaabbccddu};
+    spu_reset(&s);
+    assert(spu_load(&s,0x330,data,sizeof data));
+    assert(spu_load(&s,0x3fff0,data,sizeof data));
+    assert(spu_load(&s,0x20,data,sizeof data));
+    memset(s.ls+0x400,0x5d,48);
+    s.pc=0x200;
+    emit(0x200,addr16(0x184,4,0x33c));
+    emit(0x204,addr16(0x104,4,0x41c));
+    assert(spu_run(&s,2)==SPU_BUDGET && !memcmp(s.reg[4],expected,sizeof expected));
+    assert(!memcmp(s.ls+0x410,data,sizeof data) && s.ls[0x40f]==0x5d && s.ls[0x420]==0x5d);
+    s.pc=0x30c;
+    emit(s.pc,addr16(0x19c,5,0x30)); /* current PC -> 0x330, following PC would select 0x340 */
+    assert(spu_step(&s)==SPU_CONTINUE && !memcmp(s.reg[5],expected,sizeof expected));
+    s.pc=0x38c;
+    emit(s.pc,addr16(0x11c,5,-0x90)); /* current PC -> 0x2f0, following PC would select 0x300 */
+    assert(spu_step(&s)==SPU_CONTINUE && !memcmp(s.ls+0x2f0,data,sizeof data) && s.ls[0x300]==0);
+    s.pc=0x80;
+    emit(0x80,addr16(0x19c,6,-0x8c)); /* wraps to last quad */
+    emit(0x84,addr16(0x184,7,0x3fffc));
+    assert(spu_run(&s,2)==SPU_BUDGET && !memcmp(s.reg[6],expected,sizeof expected) &&
+           !memcmp(s.reg[7],expected,sizeof expected));
+    s.pc=0x90;
+    s.reg[2][0]=0xfffffffau; s.reg[3][0]=0x33;
+    s.reg[4][0]=0xfffffff8u; s.reg[5][0]=0x58;
+    emit(0x90,rr(0x1c4,2,2,3)); /* address wraps, and destination aliases RA */
+    emit(0x94,rr(0x144,2,4,5));
+    assert(spu_run(&s,2)==SPU_BUDGET && !memcmp(s.reg[2],expected,sizeof expected));
+    assert(!memcmp(s.ls+0x50,data,sizeof data) && s.ls[0x4f]==0 && s.ls[0x60]==0);
+}
 static void test_vector(void) {
     struct V {unsigned op; uint32_t want[4];};
     static const struct V cases[] = {
@@ -567,13 +604,14 @@ static void test_user_memory(void) {
 }
 
 int main(void) {
-    test_mailbox_program(); test_count_and_fifo(); test_ls(); test_vector(); test_vector_selection();
+    test_mailbox_program(); test_count_and_fifo(); test_ls(); test_quad_addressing();
+    test_vector(); test_vector_selection();
     test_shuffle_bytes();
     test_insertion_controls();
     test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip(); test_dma_ordered_commands();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_read_list();
     test_dma_write_list(); test_dma_tag_channels();
-    puts("cell: 20 SPU/MFC/LV2/CellPad test groups passed");
+    puts("cell: 21 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

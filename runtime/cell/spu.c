@@ -30,6 +30,14 @@ static uint32_t sx(uint32_t i, unsigned bits) {
 static void scalar(uint32_t dst[4], uint32_t x) {
     dst[0] = x; dst[1] = dst[2] = dst[3] = 0;
 }
+static void local_quad(Spu *s,unsigned reg,uint32_t address,bool load) {
+    const uint32_t aligned = address & Q_MASK;
+    for (unsigned word = 0; word < 4; word++) {
+        uint8_t *bytes = s->ls + aligned + word * 4u;
+        if (load) s->reg[reg][word] = read_be(bytes);
+        else write_be(bytes,s->reg[reg][word]);
+    }
+}
 static uint32_t reg_byte(const uint32_t reg[4], unsigned index) {
     return (reg[index / 4u] >> (24u - 8u * (index % 4u))) & 255u;
 }
@@ -314,11 +322,16 @@ SpuResult spu_step(Spu *s) {
     } else if ((op & ~7u) == 0xe0) {
         for (k = 0; k < 4; k++) s->reg[t][k] = s->reg[a][k] + i10;
     } else if ((op & ~7u) == 0x1a0 || (op & ~7u) == 0x120) {
-        uint32_t address = (s->reg[a][0] + i10 * 16u) & Q_MASK;
-        for (k = 0; k < 4; k++) {
-            if ((op & ~7u) == 0x1a0) s->reg[t][k] = read_be(s->ls + address + k * 4u);
-            else write_be(s->ls + address + k * 4u, s->reg[t][k]);
-        }
+        local_quad(s,t,s->reg[a][0] + i10 * 16u,(op & ~7u) == 0x1a0);
+    } else if (op == 0x1c4 || op == 0x144) {
+        /* lqx/stqx: read both address registers before a possibly aliased load. */
+        local_quad(s,t,s->reg[a][0] + s->reg[b][0],op == 0x1c4);
+    } else if ((op & ~3u) == 0x184 || (op & ~3u) == 0x104 ||
+               (op & ~3u) == 0x19c || (op & ~3u) == 0x11c) {
+        /* lqa/stqa/lqr/stqr: signed word displacement from zero or current PC. */
+        const unsigned kind = op & ~3u;
+        const uint32_t base = kind == 0x19c || kind == 0x11c ? s->pc : 0;
+        local_quad(s,t,base + (sx(i16,16) << 2),kind == 0x184 || kind == 0x19c);
     } else if ((op & ~3u) == 0x198 || (op & ~3u) == 0x188) {
         /* brsl / brasl: links hold the following PC in the preferred word. */
         const uint32_t target = ((op & ~3u) == 0x198 ? s->pc : 0) + (sx(i16,16) << 2);

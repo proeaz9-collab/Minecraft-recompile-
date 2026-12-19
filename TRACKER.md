@@ -810,3 +810,16 @@ Architecture 1.02, §§7.4 and 7.6](https://www.cresco.enea.it/LA1/cresco_sp14_y
 The private fixed-window job still has no PUT-list callback. Stall events
 and asynchronous timing are not implemented; Apple and game execution
 remain unverified.
+
+56. **Local: SPU absolute, PC-relative and indexed quadword access.**
+The portable interpreter accepts `lqa/stqa`, `lqr/stqr` and `lqx/stqx`,
+sharing the existing displacement-form byte-order and local-store bounds
+behavior. Relative forms use the current instruction address; indexes
+are read before an aliased destination changes. The Cell suite tests
+alignment, negative relative offsets, wraparound, register aliases and
+untouched neighboring bytes. An original ELF combines all six commands,
+and the compiled LV2 DMA fixture's SPU image loads a PC-relative vector
+constant and stores it at an absolute address before its scatter list.
+See [IBM SPU ISA 1.2, pp. 33–39](https://arcb.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf).
+List-stall handling still needs a resumable command/event queue; the
+current group model does not publish a partial transaction at a stall.

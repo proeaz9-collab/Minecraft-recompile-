@@ -4,6 +4,9 @@ import sys
 from make_spu_run_fixture import build,il,rr
 from make_spu_selection_fixture import imm
 from make_spu_shuffle_fixture import shufb
+from make_spu_quad_fixture import quad
+
+SCATTER_CONSTANT=0x380
 
 def get_code(command=0x40, eal_register=3):
     # Guest arguments supply guest effective addresses via preferred words.
@@ -39,9 +42,9 @@ def gather_code(bad):
     ]
     return code
 
-def scatter_code(bad):
+def scatter_code(bad,pc):
     code = [
-        imm(0x208,22,0xa1b2), imm(0x304,22,0xc3d4), rr(0x120,22,7,1),
+        quad(0x19c,22,SCATTER_CONSTANT-pc), quad(0x104,22,0x110),
         il(19,0x180),il(20,16),il(21,4), # Two descriptors for overlapping output spans.
     ]
     if bad:
@@ -62,7 +65,7 @@ def encode_insert(fail, gather=None, scatter=None):
         rr(0x120,11,7),
     ]
     code += ([rr(0x10d,4,18), il(10,0x22), rr(0x10d,10,21)] if scatter is None
-             else scatter_code(scatter=='bad'))
+             else scatter_code(scatter=='bad',0x200+4*len(code)))
     code += [
         il(10,0), rr(0x10d,10,16), rr(0x10d,10,17), rr(0x10d,10,18),
         rr(0x10d,10,19),  # The SDK ordering helpers submit zero transfer operands.
@@ -72,7 +75,12 @@ def encode_insert(fail, gather=None, scatter=None):
         (0xe0<<21)|(1022<<14)|(12<<7)|12, # ai $12,$12,-2: exactly the selected tag.
         (0x100<<21)|(2<<7)|12, 0xffffffff, # brz $12,+8; unexpected status faults.
     ]
-    return code+([0xffffffff] if fail else [rr(0x10d,11,28),0x102])
+    code += [0xffffffff] if fail else [rr(0x10d,11,28),0x102]
+    if scatter is not None:
+        words=(SCATTER_CONSTANT-0x200)//4
+        assert len(code)<=words
+        code += [0x00200000]*(words-len(code)) + [0xa1b2c3d4]*4
+    return code
 
 if __name__=='__main__':
     d=Path(sys.argv[1])
