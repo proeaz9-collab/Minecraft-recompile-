@@ -193,6 +193,17 @@ against QEMU. `bash examples/test_ppu_reference.sh rotword` compiles original
 C and compares its translated output with independent
 PowerPC execution under QEMU, not physical hardware.
 
+### PPE cache-block zero
+
+`dcbz` zeros the containing **128-byte** cache block in this Cell PPE
+profile, with normal guest write permissions. A full block must fit in one
+writable mapped region; a failed write does not change the region. This
+models ordinary cacheable RAM, not MMIO, cache-inhibit modes or physical
+cache timing. `bash examples/test_ppu_reference.sh cache-zero` compiles an
+original C guest and compares its two zeroed blocks and untouched neighbors
+with a QEMU POWER8 reference using the same 128-byte block size. See the [IBM CBE Programming Handbook,
+section 6.1.6.4](https://arcb.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/programming/CBE_Handbook_v1.1_24APR2007_pub.pdf#page=147).
+
 ### Bounded RSX PUT/GET queue (original homebrew)
 
 Cell Valley no longer sends individual clear or draw ranges to the host.

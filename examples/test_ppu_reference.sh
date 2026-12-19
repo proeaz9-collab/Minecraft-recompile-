@@ -8,10 +8,11 @@ case "${1:-}" in
     sra) fixture=examples/sra_guest.c; label="signed arithmetic shifts" ;;
     cr) fixture=examples/cr_branch_homebrew.c; label="condition-register-controlled branches" ;;
     endian) fixture=examples/endian_header_homebrew.c; label="mixed-endian binary header" ;;
+    cache-zero) fixture=examples/cache_zero_guest.c; label="PPE cache-block zeroing" ;;
     clz) fixture=examples/clz_guest.c; label="count leading zeros" ;;
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|atomics|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|atomics|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -40,6 +41,9 @@ if [[ "${1:-}" == cr ]]; then
 fi
 if [[ "${1:-}" == endian ]]; then
     for op in lhbrx lwbrx sthbrx stwbrx;do grep -Eq "[[:space:]]$op[.[:space:]]" "$d/guest.s";done
+fi
+if [[ "${1:-}" == cache-zero ]]; then
+    test "$(grep -Ec '^[[:space:]]*dcbz[[:space:]]' "$d/guest.s")" -eq 2
 fi
 "$as" -a64 -o "$d/guest.o" "$d/guest.s"
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"
@@ -72,7 +76,13 @@ ASM
 "$as" -a64 -o "$d/reference.o" "$d/reference.s"
 "$ld" -static -e ppc_ref_start "$d/reference.o" "$d/guest.o" -o "$d/reference.elf"
 set +e
-"$qemu" "$d/reference.elf"
+if [[ "${1:-}" == cache-zero ]];then
+    # Match the documented Cell 128-byte behavior, not the 970's optional
+    # 32-byte cache-zero mode in QEMU user space.
+    "$qemu" -cpu power8 "$d/reference.elf"
+else
+    "$qemu" "$d/reference.elf"
+fi
 reference=$?
 set -e
 [[ "$reference" == 42 ]]

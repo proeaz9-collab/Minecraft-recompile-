@@ -67,6 +67,24 @@ class PpuTests(unittest.TestCase):
                 with self.assertRaises(InputError):
                     generate(fixture([xo(3,4,5,op,1),BLR]))
 
+    def test_cache_block_zero_index_flags_and_protection(self):
+        init=[d(15,4,0,2),d(14,5,0,165),d(14,0,0,192)]
+        data=bytes([0xa5])*384
+        for offset,wanted in ((127,0xa5),(128,0),(255,0),(256,0xa5)):
+            with self.subTest(offset=offset):
+                program=init+[xo(0,4,5,1014),d(34,3,4,offset),BLR]
+                self.assertEqual(self.run_guest(fixture(program,data)),(0,wanted))
+        base_zero=[d(14,5,4,165),xo(0,0,5,1014),d(34,3,4,128),BLR]
+        self.assertEqual(self.run_guest(fixture(init+base_zero,data)),(0,0))
+        self.assertEqual(self.run_guest(fixture(init+[xo(0,4,5,1014),BLR],data[:170]))[0],3)
+        self.assertEqual(self.run_guest(fixture([d(15,5,0,1),xo(0,0,5,1014),BLR]))[0],3)
+        flags=[d(14,6,0,-1),(31<<26)|(6<<21)|(255<<12)|(144<<1),xo(6,1,0,467),
+               xo(0,4,5,1014),xo(3,0,0,19),xo(7,1,0,339),xo(3,3,7,28),BLR]
+        self.assertEqual(self.run_guest(fixture(init+flags,data)),(0,0xffffffff))
+        for invalid in (xo(0,4,5,1014,1),xo(1,4,5,1014)):
+            with self.assertRaisesRegex(InputError,'reserved dcbz'):
+                generate(fixture([invalid,BLR],data))
+
     def test_condition_logic_aliasing_routing_and_reserved_fields(self):
         def xl(t,a,b,x,tail=0):return 19<<26|t<<21|a<<16|b<<11|x<<1|tail
         cmp0=0x2c040002
@@ -282,6 +300,9 @@ class PpuTests(unittest.TestCase):
         finish=[xo(3,0,4,150,1),d(32,3,4,0),BLR]
         self.assertEqual(self.run_guest(fixture(root+[d(36,3,4,4)]+finish)),(0,0))
         self.assertEqual(self.run_guest(fixture(root+[d(36,3,4,128)]+finish)),(0,42))
+        for address,want in ((127,0),(128,42)):
+            zero=[d(14,5,0,address),xo(0,4,5,1014)]
+            self.assertEqual(self.run_guest(fixture(root+zero+finish)),(0,want))
     def test_store_conditional_clears_reservation_and_checks_alignment(self):
         initial=[d(15,4,0,2),xo(3,0,4,20),d(14,3,0,42),xo(3,0,4,150,1)]
         stale=[d(14,3,0,3),xo(3,0,4,150,1),d(32,3,4,0),BLR]
@@ -314,6 +335,32 @@ class PpuTests(unittest.TestCase):
             failed=subprocess.run(sub,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             self.assertNotEqual(failed.returncode,0);self.assertEqual(c.read_bytes(),before)
 class CellIntegration(unittest.TestCase):
+    def test_cache_zero_failed_store_leaves_memory_and_reservation_untouched(self):
+        host=r"""
+#include "ppu.h"
+#include <assert.h>
+#include <string.h>
+int main(void) {
+    PpuState cpu={0}; uint8_t sample[64]; uint64_t value;
+    memset(sample,0x6e,sizeof sample);
+    assert(ppu_map(&cpu,0x2000,64,PPU_R|PPU_W,sample,sizeof sample)==PPU_OK);
+    assert(ppu_map(&cpu,0x2040,64,PPU_R,sample,sizeof sample)==PPU_OK);
+    assert(ppu_load_reserve(&cpu,0x2000,4,&value)==PPU_OK);
+    assert(ppu_zero_cache_block(&cpu,0x2013)==PPU_MEMORY);
+    assert(cpu.reservation_width==4 && cpu.reservation_address==0x2000);
+    for (uint64_t offset=0;offset<128;offset++) {
+        assert(ppu_read(&cpu,0x2000+offset,1,&value)==PPU_OK && value==0x6e);
+    }
+    assert(ppu_zero_cache_block(&cpu,UINT64_C(0x100002000))==PPU_MEMORY);
+    ppu_drop(&cpu);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); (t/'host.c').write_text(host)
+            subprocess.run([*CC,'-std=c11','-Wall','-Wextra','-Werror','-pedantic','-I',str(ROOT/'runtime'),
+                            str(ROOT/'runtime/ppu.c'),str(t/'host.c'),'-o',str(t/'probe')],check=True)
+            subprocess.run([*HOST_RUNNER,str(t/'probe')],check=True)
     def test_resumable_budget_yield_and_terminal_states(self):
         # Store to guest stack, yield once via sc, then finish by reloading.
         words=[d(14,4,0,5),d(36,4,1,0),0x44000002,d(32,4,1,0),xo(3,3,4,266),BLR]

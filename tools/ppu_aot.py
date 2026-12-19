@@ -288,6 +288,9 @@ def translate(pc,w):
         xo9=xo&511
         if w in (0x7c0004ac,0x7c2004ac,0x7c0006ac):
             return straight('/* serial, single-PPE memory model */')
+        if xo==1014: # PPE dcbz; alternate/reserved cache-zero forms are not accepted.
+            if rt or rc:fail('reserved dcbz fields')
+            return straight(f'if(ppu_zero_cache_block(s,{z}+{b}))return PPU_MEMORY;')
         if xo in (20,84) and not rc:
             return straight(f'if(ppu_load_reserve(s,{z}+{b},{4 if xo==20 else 8},&{t}))return PPU_MEMORY;')
         if xo in (150,214) and rc:

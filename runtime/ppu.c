@@ -1,6 +1,7 @@
 #include "ppu.h"
 #include <stdlib.h>
 #include <string.h>
+enum { PPE_CACHE_BLOCK=128 };
 int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t *data,size_t n) {
   uint64_t end=(uint64_t)base+size;
   if(!s||!size||end>UINT64_C(0x100000000)||n>size||(n&&!data)||s->count>=PPU_SEG_MAX||
@@ -49,6 +50,11 @@ int ppu_store_bytes(PpuState *s,uint64_t address,const void *src,size_t n) {
   }
   return PPU_MEMORY;
 }
+int ppu_zero_cache_block(PpuState *s,uint64_t address) {
+  static const uint8_t zeros[PPE_CACHE_BLOCK]={0};
+  const uint64_t base=address & ~(uint64_t)(PPE_CACHE_BLOCK-1);
+  return ppu_store_bytes(s,base,zeros,sizeof zeros);
+}
 int ppu_writable(PpuState *s,uint64_t ea,unsigned n) {
   return locate(s,ea,n,PPU_W)!=NULL;
 }
@@ -61,8 +67,8 @@ int ppu_write(PpuState *s,uint64_t ea,unsigned n,uint64_t v) {
 
 void ppu_invalidate_reservation(PpuState *s,uint64_t address,size_t size) {
   if(!s||!s->reservation_width||!size)return;
-  const uint64_t base=(uint64_t)(s->reservation_address & ~UINT32_C(127));
-  if(address<base+128 && (address>=base || size>base-address))
+  const uint64_t base=(uint64_t)(s->reservation_address & ~(uint32_t)(PPE_CACHE_BLOCK-1));
+  if(address<base+PPE_CACHE_BLOCK && (address>=base || size>base-address))
     s->reservation_width=0;
 }
 int ppu_load_reserve(PpuState *s,uint64_t address,unsigned width,uint64_t *value) {
