@@ -392,3 +392,21 @@ simulator, or device execution was verified for this local change.
 This does not support a general TLS runtime or TCB, additional
 PPU threads, dynamic relocations, TLS imports/PRX, arbitrary newlib startup,
 nor Minecraft.
+
+32. **Local-only: use a completed local color surface as a source texture.**
+Two original PPU-drawn surfaces have independent pitches and offsets in the
+64 KiB local aperture. The guest renders B, reads B as a texture in the next
+drain and writes a patch of A, then flips A through the public GCM import.
+A one-pixel scissored clear on B changes exactly one visible destination
+texel on the next pass. No CPU copy or image injected by the host.
+The exact same-state source/destination feedback case is deliberately
+rejected; disjoint active rows sharing pitch gaps work.
+
+`bash examples/test_psl1ght.sh` checks all 1,152 texels across eight
+flips of the independently built PowerPC ELF and the guest's final result
+(42). `bash ios/test-scene.sh` additionally checks 22 rejected batches
+including source/destination aliasing and out-of-range source spans,
+with unchanged guest memory and counters on failure. Local x86-64 Linux
+verification only; no CI or iOS launch for this change. The previous
+fixed-function and dimensional restrictions remain. Neither the guest
+nor any of these frames is Minecraft.

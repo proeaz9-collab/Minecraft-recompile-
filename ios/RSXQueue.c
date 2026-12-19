@@ -131,7 +131,7 @@ static bool word(Reader *r,uint32_t *v){
  * a color clear. Target setup and all commands must fit in the same drain.
  * All parsing, validation and rasterization precede any guest-memory write. */
 enum { TEX_MAX=16 };
-typedef struct {uint32_t offset,pitch,w,h;} TextureSetup;
+typedef struct {uint32_t offset,pitch,w,h;bool local;} TextureSetup;
 typedef struct {uint32_t texel[TEX_MAX*TEX_MAX];unsigned w,h;} TextureImage;
 typedef struct {
     uint32_t pitch,offset,x,y,w,h,color;
@@ -174,7 +174,13 @@ static bool target_plan(const uint8_t *p,size_t len,LocalTarget *v){
             case 0x8c0:bit=128;v->x=arg&65535;v->w=arg>>16;break;
             case 0x8c4:bit=256;v->y=arg&65535;v->h=arg>>16;break;
             case 0x1a00:bit=1u<<10;v->texture.offset=arg;break;/* slot 0 */
-            case 0x1a04:bit=1u<<11;if(arg!=0x0001a52a)return false;break;/* main, 2D, linear A8R8G8B8, normalized, one level */
+            case 0x1a04:
+                bit=1u<<11;
+                /* 2D, linear A8R8G8B8, normalized, one level. PSL1GHT
+                 * LoadTexture encodes the location as 1 (local) or 2 (main). */
+                if(arg!=0x0001a529 && arg!=0x0001a52a)return false;
+                v->texture.local=arg==0x0001a529;
+                break;
             case 0x1a08:bit=1u<<12;if(arg!=0x00030303)return false;break;/* clamp to edge */
             case 0x1a0c:bit=1u<<13;if(arg!=0x80000000)return false;break;/* enabled, mip 0 */
             case 0x1a10:bit=1u<<14;if(arg!=0x0000aae4)return false;break;/* identity ARGB remap */
@@ -198,17 +204,32 @@ static bool target_plan(const uint8_t *p,size_t len,LocalTarget *v){
            (uint64_t)v->pitch*(HB_SCAN_H-1)+HB_SCAN_W*4<=HB_LOCAL_BYTES-v->offset &&
            v->w && v->h && v->x+v->w<=HB_SCAN_W && v->y+v->h<=HB_SCAN_H;
 }
-static bool read_texture(const TextureSetup *t,const HBRSXQueue *q,PpuState *s,TextureImage *tex){
+static bool read_texture(const LocalTarget *dst,const HBRSXQueue *q,PpuState *s,TextureImage *tex){
+    const TextureSetup *t=&dst->texture;
     if(!t->w || t->w>TEX_MAX || !t->h || t->h>TEX_MAX ||
-       (t->offset&63) || t->offset<q->mem_io || (t->pitch&63) || t->pitch<4*t->w || t->pitch>4096)return false;
-    uint32_t off=t->offset-q->mem_io;
-    uint64_t bytes=(uint64_t)(t->h-1)*t->pitch+4*t->w;
-    if(off>=q->mem_size || bytes>q->mem_size-off || !span(s,(uint64_t)q->mem_base+off,bytes))return false;
+       (t->offset&63) || (t->pitch&63) || t->pitch<4*t->w || t->pitch>4096)return false;
+    const uint32_t io=t->local?0:q->mem_io;
+    const uint32_t limit=t->local?HB_LOCAL_BYTES:q->mem_size;
+    const uint32_t base=t->local?HB_LOCAL_BASE:q->mem_base;
+    const uint32_t rowbytes=4*t->w;
+    if(t->offset<io)return false;
+    const uint32_t off=t->offset-io;
+    const uint64_t bytes=(uint64_t)(t->h-1)*t->pitch+rowbytes;
+    if(off>=limit || bytes>limit-off || !span(s,(uint64_t)base+off,bytes))return false;
+    if(t->local){
+        /* A finished pass is readable in the next drain. Feedback into
+         * any texel of the currently bound target is unsupported, even
+         * outside the scissor. Pitch padding is not part of either image. */
+        for(unsigned y=0;y<t->h;y++)for(unsigned dy=0;dy<HB_SCAN_H;dy++){
+            uint32_t src_row=off+y*t->pitch,dst_row=dst->offset+dy*dst->pitch;
+            if(src_row<dst_row+HB_SCAN_W*4 && dst_row<src_row+rowbytes)return false;
+        }
+    }
     tex->w=t->w;tex->h=t->h;
     /* Reload visible texels each drain, ignoring padding. */
     for(unsigned y=0;y<t->h;y++)for(unsigned x=0;x<t->w;x++){
         uint64_t argb;
-        if(ppu_read(s,(uint64_t)q->mem_base+off+y*t->pitch+4*x,4,&argb)!=PPU_OK || (argb>>24)!=255)return false;
+        if(ppu_read(s,(uint64_t)base+off+y*t->pitch+4*x,4,&argb)!=PPU_OK || (argb>>24)!=255)return false;
         tex->texel[y*t->w+x]=(uint32_t)argb;
     }
     return true;
@@ -301,7 +322,7 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
             const uint8_t *cmd=wire+target.draw_at;size_t n=used-target.draw_at;
             if(target.textured){
                 TextureImage tex;HBTextureUV uv[HB_SCENE_MAX_VERTICES];
-                if(!read_texture(&target.texture,q,s,&tex) ||
+                if(!read_texture(&target,q,s,&tex) ||
                    !hb_rsx_textured_arrays(cmd,n,s,q->mem_base,q->mem_io,q->mem_size,&draw,&index_reads,uv) ||
                    !target_draw(&target,&draw,&staged,&fragments,&tex,uv))return false;
             }else if(!hb_rsx_arrays(cmd,n,s,q->mem_base,q->mem_io,q->mem_size,&draw,&index_reads) ||
@@ -344,7 +365,10 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
         }
         if(target.clear){q->surface_clears++;q->surface_clear_pixels+=(uint64_t)target.w*target.h;}
         q->surface_triangles+=triangles;q->surface_fragments+=fragments;
-        if(target.textured){q->texture_draws++;q->texture_samples+=fragments;}
+        if(target.textured){
+            q->texture_draws++;q->texture_samples+=fragments;
+            if(target.texture.local)q->local_texture_draws++;
+        }
     }
     *out=pending;
     if(arrays){q->array_frames++;q->vertices_fetched+=pending.scene.count;

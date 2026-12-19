@@ -136,7 +136,6 @@ static void texture_tests(PpuState *s,HBRSXQueue *q){
         {0x41000000,0x40e00000,UINT32_MAX,0x3f400000,0x3f800000}
     };
     const unsigned indices[]={1,2,0,2,3,1};
-    for(unsigned i=0;i<4;i++)for(unsigned j=0;j<5;j++)wr(s,IO+TX_VERT+20*i+4*j,v[i][j]);
     for(unsigned i=0;i<6;i++)assert(ppu_write(s,IO+INDX+2*i,2,indices[i])==PPU_OK);
     const uint32_t methods[]={
         0x81a00,TX_OFFSET,0x1a52a,0x41a18,0x00030002,0x41840,0x00100080,
@@ -151,11 +150,31 @@ static void texture_tests(PpuState *s,HBRSXQueue *q){
     const uint32_t begin=q->get;
     const uint64_t prior=q->surface_clears,triangles=q->surface_triangles,fragments=q->surface_fragments;
     const uint64_t drains=q->drains,clear_pixels=q->surface_clear_pixels;
-    for(unsigned mode=0;mode<19;mode++){
+    for(unsigned mode=0;mode<28;mode++){
         seed_vram(s);
+        for(unsigned i=0;i<4;i++)for(unsigned j=0;j<5;j++)wr(s,IO+TX_VERT+20*i+4*j,v[i][j]);
         memcpy(cmd,clear_words,prefix*4);memcpy(cmd+prefix,methods,sizeof methods);
         memcpy(cmd+prefix+cm,clear_words+prefix,cl*4);memcpy(cmd+tc,draw,sizeof draw);
-        unsigned n=words;bool good=mode>=16;
+        unsigned n=words;
+        bool local=mode>=19,good=(mode>=16 && mode<19) || mode>=25;
+        uint32_t source=0,source_width=mode==26?16:3;
+        if(local){
+            switch(mode){
+            case 19:source=0x800;break;            /* alias, even outside scissor */
+            case 20:source=0x780;break;            /* only the last source row aliases */
+            case 21:source=HB_LOCAL_BYTES-64;break;
+            case 22:source=HB_LOCAL_BASE+0x4000;break; /* guest VA is not a DMA offset */
+            case 26:source=HB_LOCAL_BYTES-192;break;
+            case 27:source=0x840;break;            /* fits entirely in target pitch gaps */
+            default:source=0x4000;break;
+            }
+            cmd[prefix+1]=source;cmd[prefix+2]=(mode==23)?0x1a52b:0x1a529;
+            cmd[prefix+4]=source_width<<16|2;
+            if(mode!=21 && mode!=22)
+                for(unsigned y=0;y<2;y++)for(unsigned x=0;x<source_width;x++)
+                    wr(s,HB_LOCAL_BASE+source+TX_PITCH*y+4*x,
+                       (mode==24 && y==1 && x==2)?0x00112233:texel(x,y));
+        }
         switch(mode){
         case 0:cmd[prefix+1]=TX_OFFSET+1;break;
         case 1:cmd[prefix+1]=N-64;break;
@@ -180,30 +199,34 @@ static void texture_tests(PpuState *s,HBRSXQueue *q){
         }
         publish(s,q,cmd,n);HBQueueFrame f={.has_clear=true,.argb=TAG};
         assert(hb_rsx_queue_drain(q,s,&f)==good);
-        unsigned frames=good?mode-15:0;
+        unsigned frames=local?(mode>=25?mode-21:3):(good?mode-15:0);
         assert(q->get==begin+words*4*frames && rd(s,q->ctrl+4)==q->get && q->drains==drains+frames);
         assert(q->surface_clears==prior+frames && q->surface_clear_pixels==clear_pixels+50*frames &&
                q->surface_triangles==triangles+2*frames && q->surface_fragments==fragments+16*frames &&
-               q->texture_draws==frames && q->texture_samples==16*frames);
+               q->texture_draws==frames && q->texture_samples==16*frames &&
+               q->local_texture_draws==(mode>=25?mode-24:0));
         assert(good ? !f.has_clear && !f.has_scene : f.has_clear && f.argb==TAG);
         for(uint32_t a=0;a<HB_LOCAL_BYTES;a+=4){
             uint32_t want=seedword(a);
+            if(local && mode!=21 && mode!=22 && a>=source){
+                unsigned y=(a-source)/TX_PITCH,x=((a-source)%TX_PITCH)/4;
+                if(y<2 && x<source_width)want=(mode==24 && y==1 && x==2)?0x00112233:texel(x,y);
+            }
             if(good && a>=0x800){
                 unsigned y=(a-0x800)/128,x=((a-0x800)%128)/4;
                 if(x>=3 && x<13 && y>=2 && y<7)want=0xffae3906;
                 /* Analytic oracle: four columns of sample centers. */
                 if(x>=4 && x<8 && y>=3 && y<7){
                     if(mode==18)want=texel(15,1);
-                    else if(mode==17)want=texel(5+2*(x-4),(y-3)/2);
+                    else if(mode==17 || mode==26)want=texel(5+2*(x-4),(y-3)/2);
                     else want=texel(x==4?0:x==7?2:1,(y-3)/2);
                 }
             }
             assert(rd(s,HB_LOCAL_BASE+a)==want);
         }
-        for(unsigned k=2;k<4;k++)wr(s,IO+TX_VERT+60+4*k,v[3][k]);
         wr(s,IO+TX_OFFSET+TX_PITCH+8,texel(2,1));
     }
-    puts("Local texture: 16 atomic texture/UV rejections, indexed 3x2 sampling, exact-end 16x2 sampling and clamp-at-one passed.");
+    puts("Texture: 22 atomic rejections; main/local exact-end, disjoint pitched rows and clamp-at-one passed.");
 }
 int main(void){
     PpuState s={0},other={0};HBRSXQueue q={0},fresh={0};
