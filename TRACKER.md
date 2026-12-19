@@ -493,3 +493,22 @@ Additional tests cover permission failures, out-of-range spans and
 reserved encodings. All 44 unit tests passed. Reproduce with
 examples/test_ppu_reference.sh endian, examples/test_word_rotate.sh endian
 and examples/test_psl1ght.sh. No commercial input or iOS run was used.
+
+38. **Local: mounted palette, pad input and scanout from one original ELF.**
+An unmodified public PSL1GHT CRT/linker/stub build joins sys_fs, sys_io and
+cellGcmSys. The guest opens a little-endian palette, polls the native
+bridge's pad report, draws a 2×2 marker via a queued local color clear and
+flips the display buffer. Stick motion changes the position, Cross changes
+the color and a repeated report retains both. Clang selected mulli for
+coordinate math; it now handles a signed immediate and an ordinary r0
+source with modulo-64-bit results.
+
+Two interleaved sessions with different palettes and input timelines both
+returned 42 and released all resources. Verified 1,728 exact visible
+pixels in twelve public flips, queue counters, pitch guards, plus absent,
+short and invalid asset behavior on x86-64 Linux and emulated ARM64 Linux.
+Both ELF copies and the corresponding twelve raw PPMs matched between
+the Linux hosts. All 45 unit tests plus host and graphics checks passed.
+Run examples/test_psl1ght.sh with optional HB_MARKER_FRAMES (existing output
+directory) and HB_MARKER_OUTPUT (original ELF). No physical touch, Apple
+Metal rendering, iOS build, or Minecraft frame was verified.

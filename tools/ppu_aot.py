@@ -245,6 +245,8 @@ def translate(pc,w):
                  264:f'{fb}&UINT64_C(0x7fffffffffffffff)',846:f'ppu_fcfid({fb})'}[xo]
             return straight(f'{ft}={exp};')
         fail('unsupported scalar floating opcode')
+    if op==7: # mulli: r0 is a normal source; lower 64 result bits.
+        return straight(f'{t}={a}*{u64(signed(imm,16))};')
     if op in (14,15):
         return straight(f'{t}={z}+{u64(signed(imm,16)<<(16 if op==15 else 0))};')
     if op in (8,12,13):

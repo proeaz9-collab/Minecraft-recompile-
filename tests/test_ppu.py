@@ -42,6 +42,12 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(self.run_guest(fixture([d(14,4,0,3),d(14,3,0,33),m(23,4,3,3,0,31),BLR])),
                          (0,6))
 
+    def test_signed_multiply_immediate_with_r0_and_wrap(self):
+        for left,right in ((3,-14),(-9,-32768),(0,32767),(0x7fffffffffffffff,3)):
+            data=(left&((1<<64)-1)).to_bytes(8,'big')
+            words=[d(15,4,0,2),d(58,0,4,0),d(7,3,0,right),BLR]
+            self.assertEqual(self.run_guest(fixture(words,data)),(0,(left*right)&((1<<64)-1)))
+
     def test_endian_reversed_memory_and_protection(self):
         for width,ld,st in ((2,790,918),(4,534,662)):
             values=bytes.fromhex('dead8f230f7183f3')
