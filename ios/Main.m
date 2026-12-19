@@ -7,6 +7,7 @@
 #include "HostSurface.h"
 #include "GuestBridge.h"
 #include "SPUTextureHost.h"
+#include "AlphaHost.h"
 #include "HomebrewMenu.h"
 #include <math.h>
 
@@ -26,8 +27,8 @@
 
 @interface HomebrewScreen : UIViewController <MTKViewDelegate>
 - (void)runGuestInput:(uint32_t)input;
-- (void)startSpuTextureIfPresent;
-- (void)advanceSpuTexture;
+- (void)startFixtureIfPresent;
+- (void)advanceFixture;
 #if TARGET_OS_SIMULATOR
 - (void)advanceMarkerProbe;
 #endif
@@ -56,7 +57,8 @@
     HBMenu _menu;
     HBGuestMachine _machine;
     NSData *_bundleMesh,*_bundleMarker,*_texturePack,*_textureWorker;
-    BOOL _spuTextureDemo,_spuTextureFailed; unsigned _spuTextureStep;
+    BOOL _spuTextureDemo,_alphaDemo,_spuTextureFailed; unsigned _spuTextureStep;
+    NSString *_alphaEvidenceDir,*_alphaRun,*_alphaGuestHash;
     CFTimeInterval _last;
 }
 
@@ -108,6 +110,32 @@
         _spuTextureProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-spu-texture-test"];
 #endif
     }
+    NSURL *alphaProfile=[NSBundle.mainBundle URLForResource:@"alpha-manifest" withExtension:@"json"];
+    if (alphaProfile) {
+        NSData *manifest=[NSData dataWithContentsOfURL:alphaProfile];
+        id info=manifest ? [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL] : nil;
+        if (![info isKindOfClass:NSDictionary.class] ||
+            ![info[@"profile"] isEqual:@"original-psl1ght-gcm-alpha"] ||
+            ![info[@"guest_sha256"] isKindOfClass:NSString.class]) {
+            _status.text=@"Invalid original alpha manifest";return;
+        }
+        _alphaGuestHash=info[@"guest_sha256"];
+        _alphaRun=[[NSUUID UUID] UUIDString];
+        _alphaDemo=YES;
+#if TARGET_OS_SIMULATOR
+        _spuTextureProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-alpha-test"];
+        _alphaEvidenceDir=NSTemporaryDirectory();
+#else
+        NSString *documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+        _alphaEvidenceDir=[documents stringByAppendingPathComponent:
+            [@"AlphaEvidence-" stringByAppendingString:_alphaRun]];
+        if (!_alphaEvidenceDir || ![NSFileManager.defaultManager createDirectoryAtPath:_alphaEvidenceDir
+             withIntermediateDirectories:YES attributes:nil error:NULL] ||
+            ![manifest writeToFile:[_alphaEvidenceDir stringByAppendingPathComponent:@"alpha-manifest.json"] atomically:YES]) {
+            _status.text=@"Cannot save alpha evidence";return;
+        }
+#endif
+    }
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
 #if TARGET_OS_SIMULATOR
@@ -121,7 +149,7 @@
         [_softwareCanvas addGestureRecognizer:tap];
         [self.view addSubview:_softwareCanvas];
         [self refreshSoftwareCanvas];
-        [self startSpuTextureIfPresent];
+        [self startFixtureIfPresent];
         [self activateSimulatorProbeIfRequested];
         return;
     }
@@ -157,6 +185,13 @@
     }
     _canvas=[[TouchCanvas alloc] initWithFrame:CGRectZero device:dev];
     _canvas.colorPixelFormat=MTLPixelFormatBGRA8Unorm;
+    if (_alphaDemo) {
+        CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (space) {
+            ((CAMetalLayer *)_canvas.layer).colorspace=space;
+            CGColorSpaceRelease(space);
+        }
+    }
     _canvas.framebufferOnly=NO; /* blit into a drawable; no runtime shader compilation */
     _canvas.autoResizeDrawable=NO; _canvas.drawableSize=CGSizeMake(HB_WIDTH,HB_HEIGHT);
     _canvas.layer.magnificationFilter=kCAFilterNearest;
@@ -167,7 +202,7 @@
     NSNotificationCenter *n=NSNotificationCenter.defaultCenter;
     [n addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
     [n addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
-    [self startSpuTextureIfPresent];
+    [self startFixtureIfPresent];
 #if TARGET_OS_SIMULATOR
     [self activateSimulatorProbeIfRequested];
 #endif
@@ -188,47 +223,51 @@
 #endif
 }
 
-- (void)startSpuTextureIfPresent {
-    if (!_spuTextureDemo) return;
-    [self advanceSpuTexture];
+- (void)startFixtureIfPresent {
+    if (!_spuTextureDemo && !_alphaDemo) return;
+    [self advanceFixture];
 #if TARGET_OS_SIMULATOR
     if (_spuTextureProbe && !_spuTextureFailed) {
         __weak HomebrewScreen *weakSelf=self;
         _spuTextureTimer=[NSTimer scheduledTimerWithTimeInterval:.05 repeats:YES block:^(NSTimer *timer){
             HomebrewScreen *screen=weakSelf;
             if (!screen) { [timer invalidate];return; }
-            [screen advanceSpuTexture];
+            [screen advanceFixture];
         }];
     }
 #endif
 }
 
-- (void)advanceSpuTexture {
-    if (!_spuTextureDemo || _spuTextureFailed || _spuTextureStep>HB_SPU_TEXTURE_STEPS) return;
+- (void)advanceFixture {
+    const unsigned frames=_alphaDemo ? HB_ALPHA_FRAMES : HB_SPU_TEXTURE_STEPS;
+    if ((!_spuTextureDemo && !_alphaDemo) || _spuTextureFailed || _spuTextureStep>frames) return;
     const unsigned step=_spuTextureStep+1;
+    NSString *label=_alphaDemo ? @"ALPHA CUTOUT" : @"SPU TEXTURE";
 #if TARGET_OS_SIMULATOR
     NSString *dir=NSTemporaryDirectory();
+    NSString *prefix=_alphaDemo ? @"hb-alpha" : @"hb-spu-texture";
     if (_spuTextureProbe && step>1 && ![NSFileManager.defaultManager fileExistsAtPath:
-                       [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-spu-texture-step-%u",step]]]) return;
+                       [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-step-%u",prefix,step]]]) return;
 #endif
     _scanout=(HBScanout){0};
-    const BOOL ok=hb_spu_texture_step(&_machine,step,&_result,&_scanout);
+    const BOOL ok=_alphaDemo ? hb_alpha_step(&_machine,step,&_result,&_scanout)
+                             : hb_spu_texture_step(&_machine,step,&_result,&_scanout);
     _spuTextureStep=step; _spuTextureFailed=!ok;
     if (!ok) {
         _scanout=(HBScanout){0};
-        _status.text=[NSString stringWithFormat:@"SPU TEXTURE · stopped at step %u",step];
+        _status.text=[NSString stringWithFormat:@"%@ · stopped at step %u",label,step];
         _guide.text=@"The original guest did not produce its expected scanout.";
-    } else if (step>HB_SPU_TEXTURE_STEPS) {
-        _status.text=@"SPU TEXTURE · guest exit 42";
+    } else if (step>frames) {
+        _status.text=[NSString stringWithFormat:@"%@ · guest exit 42",label];
         _guide.text=@"Original homebrew sequence completed.";
     } else {
-        _status.text=[NSString stringWithFormat:@"SPU TEXTURE · frame %u of %u",step,(unsigned)HB_SPU_TEXTURE_STEPS];
-        _guide.text=step<HB_SPU_TEXTURE_STEPS ? @"Tap the framebuffer for the next SPU update."
-                                             : @"Tap the framebuffer to verify guest completion.";
+        _status.text=[NSString stringWithFormat:@"%@ · frame %u of %u",label,step,frames];
+        _guide.text=step<frames ? @"Tap the framebuffer for the next frame."
+                                : @"Tap the framebuffer to verify guest completion.";
     }
 #if TARGET_OS_SIMULATOR
     [self refreshSoftwareCanvas];
-    if (_spuTextureProbe) {
+    if (_spuTextureProbe && !_alphaDemo) {
         NSDictionary *proof=@{
             @"environment":@"iOS Simulator",@"renderer":(_softwareCanvas ? @"UIKit" : @"Metal"),
             @"app_pid":@(NSProcessInfo.processInfo.processIdentifier),@"step":@(step),
@@ -240,8 +279,47 @@
         };
         NSData *json=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
         [json writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-spu-texture-proof-%u.json",step]] atomically:YES];
-        if (!ok || step>HB_SPU_TEXTURE_STEPS) [_spuTextureTimer invalidate];
     }
+#endif
+    if (_alphaDemo) {
+        BOOL save;
+#if TARGET_OS_SIMULATOR
+        save=_spuTextureProbe;
+        NSString *environment=@"iPhone Simulator";
+        NSString *renderer=_softwareCanvas ? @"UIKit" : @"Metal";
+#else
+        save=YES;
+        NSString *environment=UI_USER_INTERFACE_IDIOM()==UIUserInterfaceIdiomPhone ? @"physical iPhone" : @"physical iPad";
+        NSString *renderer=@"Metal";
+#endif
+        if (save) {
+            BOOL stored=YES;
+            if (_scanout.valid) {
+                uint8_t bytes[HB_ALPHA_ARGB_BYTES];
+                NSString *path=[_alphaEvidenceDir stringByAppendingPathComponent:
+                    [NSString stringWithFormat:@"hb-alpha-frame-%u.argb",step]];
+                stored=hb_alpha_argb(&_scanout,bytes,sizeof bytes) &&
+                    [[NSData dataWithBytes:bytes length:sizeof bytes] writeToFile:path atomically:YES];
+            }
+            NSDictionary *proof=@{
+                @"environment":environment,@"renderer":renderer,@"run_id":_alphaRun,@"guest_sha256":_alphaGuestHash,
+                @"app_pid":@(NSProcessInfo.processInfo.processIdentifier),@"step":@(step),@"ok":@((BOOL)(ok && stored)),
+                @"result":@(_result),@"failure":@(_machine.failure),@"guest_open":@((BOOL)(_machine.guest.opened!=0)),
+                @"scanout_valid":@((BOOL)_scanout.valid),@"id":@(_scanout.id),@"flips":@(_machine.queue.flips),
+                @"drains":@(_machine.queue.drains),@"texture_samples":@(_machine.queue.texture_samples),
+                @"surface_fragments":@(_machine.queue.surface_fragments),@"alpha_rejected":@(_machine.queue.alpha_rejected)
+            };
+            NSData *json=[NSJSONSerialization dataWithJSONObject:proof options:0 error:NULL];
+            NSString *path=[_alphaEvidenceDir stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"hb-alpha-proof-%u.json",step]];
+            if (!stored || ![json writeToFile:path atomically:YES]) {
+                _spuTextureFailed=YES;
+                _guide.text=@"Could not save the original scanout evidence.";
+            }
+        }
+    }
+#if TARGET_OS_SIMULATOR
+    if (_spuTextureFailed || step>frames) [_spuTextureTimer invalidate];
 #endif
 }
 
@@ -314,7 +392,8 @@
 - (void)refreshSoftwareCanvas {
     if (!_softwareCanvas) return;
     NSMutableData *data=[NSMutableData dataWithLength:HB_WIDTH*HB_HEIGHT*4];
-    BOOL ok=_scanout.valid ? hb_scanout_bgra(_scanout.argb,HB_SCAN_W*HB_SCAN_H,data.mutableBytes,data.length)
+    BOOL ok=_scanout.valid ? (_alphaDemo ? hb_alpha_preview(&_scanout,data.mutableBytes,data.length)
+                        : hb_scanout_bgra(_scanout.argb,HB_SCAN_W*HB_SCAN_H,data.mutableBytes,data.length))
               : _showMenu ? hb_menu_frame(&_menu,_clearARGB,data.mutableBytes,data.length)
                           : hb_frame(&_pointer,_result,data.mutableBytes,data.length);
     if (!ok) return;
@@ -330,18 +409,18 @@
 }
 #endif
 - (void)touch:(CGPoint)pt began:(BOOL)began {
-    if (_spuTextureDemo) {
+    if (_spuTextureDemo || _alphaDemo) {
 #if TARGET_OS_SIMULATOR
         if (_spuTextureProbe) return;
 #endif
-        if (began) [self advanceSpuTexture];
+        if (began) [self advanceFixture];
         return;
     }
     hb_touch(&_pointer,(float)pt.x,(float)pt.y);
     [self runGuestActivated:began];
 }
 - (void)runGuestActivated:(BOOL)activated {
-    if (_spuTextureDemo) return;
+    if (_spuTextureDemo || _alphaDemo) return;
 #if TARGET_OS_SIMULATOR
     /* Hold the actual current guest buffer until its numbered marker exists.
      * Each marker advances at most one public flip in this process. */
@@ -464,7 +543,8 @@
     if (!stage) return;
     BOOL rendered;
     if(_scanout.valid)
-        rendered=hb_scanout_bgra(_scanout.argb,HB_SCAN_W*HB_SCAN_H,stage.contents,stage.length);
+        rendered=_alphaDemo ? hb_alpha_preview(&_scanout,stage.contents,stage.length)
+                            : hb_scanout_bgra(_scanout.argb,HB_SCAN_W*HB_SCAN_H,stage.contents,stage.length);
     else rendered=_showMenu ? hb_menu_frame(&_menu,argb,stage.contents,stage.length)
                            : hb_frame(&_pointer,_result,stage.contents,stage.length);
     if (!rendered) return;

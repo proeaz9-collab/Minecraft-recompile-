@@ -21,6 +21,21 @@ spu_demo="${HB_SPU_DEMO:-0}"
 spu_prepare="${HB_SPU_PREPARE_ONLY:-0}"
 texture_source="${HB_SPU_TEXTURE_INPUT_DIR:-}"
 texture_prepare="${HB_SPU_TEXTURE_PREPARE_ONLY:-0}"
+alpha_source="${HB_ALPHA_INPUT_ELF:-}"
+alpha_prepare="${HB_ALPHA_PREPARE_ONLY:-0}"
+if [[ "$alpha_prepare" == 1 && -z "$alpha_source" ]];then
+    echo 'HB_ALPHA_PREPARE_ONLY requires HB_ALPHA_INPUT_ELF' >&2;exit 2
+fi
+if [[ -n "$alpha_source" ]];then
+    if [[ -n "${HB_ELF:-}${HB_OPD32_ROOTS:-}$texture_source" || "$texture_prepare" == 1 ||
+          "$spu_demo" == 1 || "$spu_prepare" == 1 || "${HB_SCENE_DEMO:-0}" == 1 ||
+          "${HB_MARKER_DEMO:-0}" == 1 || "${HB_MARKER_PREPARE_ONLY:-0}" == 1 ||
+          "${HB_STATIC_TLS:-0}" == 1 || "$bind_sysfs" == 1 ]];then
+        echo 'Alpha probe is a dedicated original fixture, not an external ELF profile.' >&2;exit 2
+    fi
+    elf="$tmp/alpha.elf"; entry_format=opd32; bind_homebrew=1
+    python3 -B ios/alpha_assets.py prepare "$alpha_source" "$tmp" "$app"
+fi
 if [[ "$texture_prepare" == 1 && -z "$texture_source" ]];then
     echo 'HB_SPU_TEXTURE_PREPARE_ONLY requires HB_SPU_TEXTURE_INPUT_DIR' >&2;exit 2
 fi
@@ -56,7 +71,7 @@ if [[ "$marker_demo" == 1 ]];then
     entry_format=opd32;bind_homebrew=1
     python3 -B ios/marker_assets.py "$elf" "$app"
 fi
-if [[ -z "${HB_ELF:-}$texture_source" && "$spu_demo" != 1 ]]; then
+if [[ -z "${HB_ELF:-}$texture_source$alpha_source" && "$spu_demo" != 1 ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
@@ -72,6 +87,12 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$alpha_prepare" == 1 ]];then
+    mkdir "$out/alpha-prepared"
+    install -m 644 "$tmp/guest.c" "$elf" "$app/alpha-manifest.json" "$out/alpha-prepared"
+    printf '%s\n' 'Prepared alpha-cutout inputs and translated C only: no Apple binary or IPA.'
+    exit 0
+fi
 if [[ "$texture_prepare" == 1 ]];then
     mkdir "$out/spu-texture-prepared"
     install -m 644 "$tmp/guest.c" "$elf" "$app/texture.hbpack" "$app/texture_worker.elf" \
@@ -96,6 +117,9 @@ case "${HB_TARGET:-device}" in
     simulator) platform=iphonesimulator; target=arm64-apple-ios15.0-simulator ;;
     *) echo "Unknown HB_TARGET" >&2; exit 2 ;;
 esac
+if [[ -n "$alpha_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
+    echo 'Native alpha build needs macOS with Xcode. Linux can only prepare and verify the fixture.' >&2;exit 2
+fi
 sdk="$(xcrun --sdk "$platform" --show-sdk-path)"
 cc="$(xcrun --sdk "$platform" --find clang)"
 args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
@@ -103,6 +127,7 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c runtime/ppu.c -o "$tmp/ppu.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HostSurface.c -o "$tmp/surface.o"
 "$cc" "${args[@]}" -std=c11 -c ios/SPUTextureHost.c -o "$tmp/texture-host.o"
+"$cc" "${args[@]}" -std=c11 -c ios/AlphaHost.c -o "$tmp/alpha-host.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXClear.c -o "$tmp/rsx.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/lv2.c -o "$tmp/lv2.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/rofs.c -o "$tmp/fs.o"
@@ -125,7 +150,7 @@ fi
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/spu.o" "$tmp/spu_elf.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/texture-host.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
+"$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/spu.o" "$tmp/spu_elf.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/texture-host.o" "$tmp/alpha-host.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
@@ -133,7 +158,11 @@ if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     xcrun --sdk "$platform" metallib "$tmp/scene.air" -o "$app/RSXScene.metallib"
 fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
-if [[ -n "$texture_source" ]];then
+if [[ -n "$alpha_source" ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.alpha "$app/Info.plist"
+    plutil -replace CFBundleDisplayName -string 'Homebrew Alpha' "$app/Info.plist"
+    plutil -insert UIFileSharingEnabled -bool YES "$app/Info.plist"
+elif [[ -n "$texture_source" ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.sputexture "$app/Info.plist"
 elif [[ "$marker_demo" == 1 ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.marker "$app/Info.plist"

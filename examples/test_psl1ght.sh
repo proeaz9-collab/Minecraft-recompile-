@@ -143,7 +143,7 @@ for mode in alpha bad_alpha;do
     sha256sum -c unchanged
     "${HB_ALPHA_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
         "$mode.c" "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
-        "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_alpha_probe.c" -lm -o "$mode"
+        "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,AlphaHost,HostSurface}.c "$root/examples/psl1ght_alpha_probe.c" -lm -o "$mode"
     args=()
     if [[ "$mode" == bad_alpha ]];then args+=(--bad-alpha);fi
     if [[ -n "${HB_ALPHA_TEST_RUNNER:-}" ]];then "$HB_ALPHA_TEST_RUNNER" "./$mode" "${args[@]}";else "./$mode" "${args[@]}";fi

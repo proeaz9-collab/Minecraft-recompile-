@@ -226,6 +226,65 @@ state through the public GCM scanout. The host probe checks all nine
 16×9 frames and rejects an out-of-range reference before scanout.
 See [PSL1GHT's alpha command writers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
 
+### Alpha cutouts: portable check, iPhone Simulator, and physical iPhone
+
+Build the original fixture with `examples/test_psl1ght.sh` and
+`HB_ALPHA_TEST_OUTPUT` pointing to an existing absolute directory. Set
+`HB_ALPHA_INPUT_ELF` to the resulting `alpha.elf`, not `bad_alpha.elf`.
+The dedicated profile verifies the original bytes and translates the PPU
+to C ahead of time; the iOS app contains native code and a manifest,
+not the PPC ELF or a JIT. To show cutouts consistently, presentation makes
+a separate opaque RGB preview. The raw ARGB export still keeps each
+guest alpha byte and is checked independently of screenshots.
+
+**Linux/QEMU only**, with Python 3 and Pillow:
+
+    HB_ALPHA_INPUT_ELF=/absolute/path/alpha.elf \
+      bash ios/test-alpha-preparation.sh build/alpha-portable
+
+This prepares the same translated C as the native build and checks all
+nine raw ARGB and BGRA preview frames on the host. For a cross check,
+pass an ARM64 Linux compiler as `CC` and `qemu-aarch64` as
+`HB_ALPHA_TEST_RUNNER`. It produces no Apple binary and synthetic canvas
+checks are not device screenshots.
+
+**iPhone Simulator**, on Apple-silicon macOS with Xcode and an installed
+iPhone runtime:
+
+    HB_ALPHA_INPUT_ELF=/absolute/path/alpha.elf \
+      bash ios/test-alpha-simulator.sh build/alpha-simulator
+
+This builds and installs the signed-for-Simulator ARM64 app, advances
+one frame at a time and verifies the app's nine raw ARGB frames, nine
+Simulator screenshots and exit 42 from the same process. It expects
+Metal by default; `HB_ALPHA_RENDERER=UIKit` explicitly selects the
+alternative. Use a fresh output directory. Simulator evidence does not
+count as a physical phone test.
+
+**Physical iPhone**, on macOS with Xcode:
+
+    HB_ALPHA_INPUT_ELF=/absolute/path/alpha.elf HB_TARGET=device \
+      bash ios/build-ipa.sh build/alpha-device
+
+This creates an **unsigned** device IPA. Apply authorized development
+signing and provisioning for `dev.homebrew.ppuaot.alpha` before
+installing on an eligible iPhone; use Apple's supported
+[Developer Mode setup](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+Once the app is installed, capture frame 1, tap the framebuffer once
+between screenshots, and capture frames 2 through 9. Tap once more and
+confirm the exit-42 screen. Copy the one `AlphaEvidence-<run-id>` folder
+through [Finder File Sharing](https://support.apple.com/en-gb/119585).
+Save the nine physical screenshots separately as `alpha-step-1.png`
+through `alpha-step-9.png` from the corresponding same app run. Verify:
+
+    python3 ios/verify_alpha_evidence.py device /path/to/AlphaEvidence-run /path/to/screenshots
+
+This checks the app-reported device mode, source manifest, one run ID and
+PID, all raw pixels, the nine supplied screens and the exit proof. It
+does not attest hardware provenance for externally supplied files.
+Xcode, Simulator and device execution are **not** established by the
+Linux/QEMU check.
+
 ### Original controller marker on Simulator
 
 Run examples/test_psl1ght.sh on Linux with HB_MARKER_OUTPUT set to an

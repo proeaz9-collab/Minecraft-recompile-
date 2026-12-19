@@ -937,3 +937,13 @@ checks the eight comparisons and disabled state using alpha values
 0, 127, 128 and 255. A negative fixture is rejected before the flip.
 This is not blending, and neither iOS execution nor retail graphics were
 tested.
+
+68. **Local: prepare the nine-frame alpha probe for native iOS verification.**
+The dedicated profile pins the original alpha ELF and uses the production
+AOT builder. A shared step controller holds each of nine public scanouts
+and verifies guest completion. It exports exact ARGB and presents an
+opaque RGB preview so display composition cannot falsely reproduce alpha
+cutouts. Portable x86‑64/ARM64-QEMU verification is separate from the
+Simulator script and the physical-iPhone evidence workflow. Only the
+portable path was run here; native build, signing and Apple execution
+still need the appropriate hardware and tools.
