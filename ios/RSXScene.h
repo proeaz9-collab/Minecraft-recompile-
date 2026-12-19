@@ -6,7 +6,7 @@
 
 /* Project-local RSX-like flat triangle stream; not a general PS3 GPU command set. */
 enum { HB_SCENE_MAX_VERTICES=240, HB_SCENE_WIRE_MAX=12+HB_SCENE_MAX_VERTICES*12 };
-typedef struct { uint16_t x,y; uint32_t argb; } HBSceneVertex;
+typedef struct { float x,y; uint32_t argb; } HBSceneVertex;
 typedef struct {
     unsigned count;
     HBSceneVertex v[HB_SCENE_MAX_VERTICES];

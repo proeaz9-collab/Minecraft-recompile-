@@ -49,6 +49,7 @@ import json,sys
 with open(sys.argv[1]) as f: p=json.load(f)
 assert p["app_pid"]==int(sys.argv[2]) and 0<p["left_guest_frame"]<p["right_guest_frame"], p
 assert p["queue_drains"]==p["right_guest_frame"] and p["queue_wraps"]>0 and p["queue_get"]>0x10000,p
-print("Same-process guest counters and queue consumer evidence:",p)
+assert p["array_frames"]==p["queue_drains"] and p["vertices_fetched"]==207*p["array_frames"],p
+print("Same-process guest counters and array fetch evidence:",p)
 CHECK
 printf '%s\n' 'Verified two Metal camera frames and advancing guest heap counter in one iPhone Simulator process.' > "$out/render-result.txt"

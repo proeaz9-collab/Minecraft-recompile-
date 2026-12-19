@@ -52,6 +52,17 @@ int main(void) {
     assert(ppu_read(&m.guest.cpu,m.queue.ctrl,4,&put)==PPU_OK);
     assert(ppu_read(&m.guest.cpu,m.queue.ctrl+4,4,&get)==PPU_OK && get==put && get==m.queue.get);
     assert(get>m.queue.io && get<m.queue.io+m.queue.size && first.has_clear && first.argb==0xff1c3352);
+#ifdef EXPECT_ARRAYS
+    /* Array submission is compact and independent of vertex count; observed
+     * GET points past a 12-byte clear and 18 words, not an immediate stream. */
+    assert(m.queue.get-m.queue.io==84 && m.queue.array_frames==3 && m.queue.vertices_fetched==3*first.scene.count);
+    for(unsigned i=0;i<first.scene.count;i++){
+        uint32_t words[3]={0,0,0};
+        for(unsigned j=0;j<3;j++)for(unsigned k=0;k<4;k++)words[j]=(words[j]<<8)|bytes[8+12*i+4*j+k];
+        assert(first.scene.v[i].x==(float)words[0] && first.scene.v[i].y==(float)words[1] && first.scene.v[i].argb==words[2]);
+    }
+    uint64_t color=0;assert(ppu_read(&m.guest.cpu,m.queue.base+0x1008,4,&color)==PPU_OK && color==0xf9cd83ff);
+#endif
     uint32_t original=first.scene.v[0].argb;
     assert(original==0xfff9cd83);
     hb_machine_reset(&m); m=(HBGuestMachine){0};

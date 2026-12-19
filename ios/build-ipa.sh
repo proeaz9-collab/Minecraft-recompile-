@@ -19,7 +19,7 @@ bind_sysfs="${HB_BIND_SYSFS:-0}"
 bind_homebrew="${HB_BIND_HOMEBREW:-0}"
 if [[ -z "${HB_ELF:-}" ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
-    python3 -B ios/make_scene_demo.py "$elf" --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
+    python3 -B ios/make_scene_demo.py "$elf" --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
@@ -49,12 +49,13 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_lv2.c -o "$tmp/dispatch.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/pad.c -o "$tmp/pad.o"
 "$cc" "${args[@]}" -std=c11 -c runtime/cell/ppu_pad.c -o "$tmp/ppu-pad.o"
+"$cc" "${args[@]}" -std=c11 -c ios/RSXArrays.c -o "$tmp/arrays.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXQueue.c -o "$tmp/queue.o"
 "$cc" "${args[@]}" -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
-"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
+"$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then

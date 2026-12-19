@@ -210,3 +210,20 @@ END suppresses a preceding legitimate clear and all geometry.
 Public ABI references: [control layout](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h),
 [jump flag](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/rsx_internal.h)
 and [jump producer](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+
+### Vertex arrays in guest IO memory
+
+The default original scene writes an interleaved 12-byte record per vertex
+(two big-endian floats and four RGBA bytes), binds attr0 and attr3, then
+publishes a normal NV4097 non-indexed vertex batch in the PUT/GET queue.
+The consumer reads from the mapped IO aperture, not a bundled host-side mesh.
+Formats, alignment, stride, first/count, fetch windows, finite viewport
+coordinates and opaque colors are checked before any result is published.
+Fractional positions are preserved. The fixture deliberately uses pixel-space
+XY and a fixed shader; this is not a general vertex program, texture pipeline
+or indexed renderer. `bash ios/test-scene.sh` covers independently authored
+array commands (separate buffers/strides and nonzero first), changed bytes,
+late errors and the whole translated guest. The exact iOS Simulator proof
+includes real per-run fetch counters and two independently checked screenshots.
+Public method definitions: [PSL1GHT NV40 register constants](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+and [guest bind/draw producer](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).

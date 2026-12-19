@@ -31,5 +31,5 @@ grep -q 'unsupported import module' "$d/log"
 python3 -B tools/ppu_aot.py "$d/p.elf" --entry-format opd32 --bind-homebrew -o "$d/p.c"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \
     "$d/p.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
-    ios/{GuestBridge,RSXClear,RSXScene,RSXQueue}.c examples/pad_import_probe.c -lm -o "$d/pad"
+    ios/{GuestBridge,RSXClear,RSXScene,RSXQueue,RSXArrays}.c examples/pad_import_probe.c -lm -o "$d/pad"
 "$d/pad"

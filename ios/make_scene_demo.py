@@ -76,7 +76,7 @@ def scene_asset(corrupt=False):
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False,queue=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False,queue=False,arrays=False):
     vertices=mesh()
     packet=scene_asset(corrupt)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
@@ -84,6 +84,7 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
     if imports and not external:raise ValueError('import demo needs its separate asset')
     if pad and not imports:raise ValueError('pad demo needs module imports')
     if queue and not (fifo and external and streaming):raise ValueError("queue profile needs FIFO + streaming + external mesh")
+    if arrays and not queue:raise ValueError("array draw must use the guest IO queue")
     table=None
     body=[
         # Allocate a 64 KiB guest page using the stock sys_memory_allocate ABI.
@@ -121,7 +122,14 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
     if queue:
         # Fixed setup only: register our guest RAM ring and a control record.
         # IO base 0x10000 is not the PPU effective address in r8.
-        frame_bytes=12+16+16*len(vertices)
+        if arrays:
+            # Ordinary method words, offsets into the mapped guest main-memory
+            # aperture. Offset 0x11000 is the start of the guest-written vertices.
+            cmds=[0x41740,0xc22,0x41680,0x80011000,0x4174c,0xc44,0x4168c,0x80011008,
+                  0x400c1714,0,0,0,0x41808,5,0x41814,(len(vertices)-1)<<24,0x41808,1 if corrupt else 0]
+            frame_bytes=12+4*len(cmds)
+            assert 0x1000+12*len(vertices)<=8192 and frame_bytes*2+4<0x1000
+        else:frame_bytes=12+16+16*len(vertices)
         assert frame_bytes*2+4<8192
         body += [d(14,26,8,0x5000),d(14,3,26,0),d(14,4,8,0),li(5,8192),d(15,6,0,1),
                  li(11,0x4847),sc,d(11,0,3,0),0x4c820020,d(15,28,0,1),d(14,27,28,0)]
@@ -148,18 +156,32 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
             for k in (0,4,8):body += [d(32,6,10,clear_off+k),d(36,6,24,k)]
             body += [d(14,24,24,12)]
             dest=24
-        body += [*method(15,0x1808),*method(16,0x194c),*method(17,0x1900),
-                 d(36,15,dest,0),li(6,5),d(36,6,dest,4),d(14,12,dest,8),d(14,5,source,8),
-                 li(7,len(vertices)),x(7,9,0,467)]
-        loop=len(body)
-        body += [d(36,16,12,0),d(32,6,5,8),d(36,6,12,4),
-                 d(34,6,5,9),d(38,6,12,7),d(34,6,5,11),d(38,6,12,5), # ARGB -> AABBGGRR
-                 d(36,17,12,8),d(32,6,5,4),d(44,6,12,12),          # signed 16-bit y, then x
-                 d(32,6,5,0),x(6,6,9,266),d(44,6,12,14),
-                 d(14,12,12,16),d(14,5,5,12)]
-        body.append(0x42000000|(4*(loop-len(body))&0xfffc))
-        body += [d(36,15,12,0),li(6,1 if corrupt else 0),d(36,6,12,4)]
-        draw_size,submit=16+16*len(vertices),0x4846
+        if arrays:
+            # Translate the original mesh into an interleaved F32x2/U8x4 array.
+            # PPU does camera transform + int->float; GPU consumer only fetches it.
+            body += [d(14,12,8,0x1000),d(14,5,source,8),li(7,len(vertices)),x(7,9,0,467)]
+            loop=len(body)
+            body += [d(32,6,5,0),x(6,6,9,266),d(62,6,8,0x3000),d(50,0,8,0x3000),
+                     0xfc00069c,d(52,0,12,0), # fcfid f0,f0; stfs x
+                     d(32,6,5,4),d(62,6,8,0x3000),d(50,0,8,0x3000),0xfc00069c,d(52,0,12,4),
+                     d(32,6,5,8),21<<26|6<<21|6<<16|8<<11|31<<1, # rotate ARGB -> RGBA
+                     d(36,6,12,8),d(14,12,12,12),d(14,5,5,12)]
+            body.append(0x42000000|(4*(loop-len(body))&0xfffc))
+            for j,word in enumerate(cmds):
+                body += [d(15,6,0,word>>16),d(24,6,6,word),d(36,6,dest,j*4)]
+        else:
+            body += [*method(15,0x1808),*method(16,0x194c),*method(17,0x1900),
+                     d(36,15,dest,0),li(6,5),d(36,6,dest,4),d(14,12,dest,8),d(14,5,source,8),
+                     li(7,len(vertices)),x(7,9,0,467)]
+            loop=len(body)
+            body += [d(36,16,12,0),d(32,6,5,8),d(36,6,12,4),
+                     d(34,6,5,9),d(38,6,12,7),d(34,6,5,11),d(38,6,12,5), # ARGB -> AABBGGRR
+                     d(36,17,12,8),d(32,6,5,4),d(44,6,12,12),          # signed 16-bit y, then x
+                     d(32,6,5,0),x(6,6,9,266),d(44,6,12,14),
+                     d(14,12,12,16),d(14,5,5,12)]
+            body.append(0x42000000|(4*(loop-len(body))&0xfffc))
+            body += [d(36,15,12,0),li(6,1 if corrupt else 0),d(36,6,12,4)]
+            draw_size,submit=16+16*len(vertices),0x4846
     else:
         body += [
         d(14,12,8,0),d(14,5,source,0),
@@ -206,5 +228,6 @@ if __name__=="__main__":
     p.add_argument("--imports",action="store_true",help="use ordinary sys_fs import slots instead of direct fs syscalls")
     p.add_argument("--pad-imports",action="store_true",help="read camera input via the sys_io pad report")
     p.add_argument("--queue",action="store_true",help="produce clear/draw via RAM PUT/GET and an explicit wrap jump")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports,args.queue))
+    p.add_argument("--arrays",action="store_true",help="use main-memory F32x2 and U8x4 vertex arrays and batch draw")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports,args.queue,args.arrays))
     if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))

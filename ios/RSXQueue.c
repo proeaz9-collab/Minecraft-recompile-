@@ -1,5 +1,6 @@
 #include "RSXQueue.h"
 #include "RSXClear.h"
+#include "RSXArrays.h"
 
 static bool span(const PpuState *s,uint64_t addr,uint64_t size) {
     if(!s || addr>UINT32_MAX || !size || size>UINT64_C(0x100000000)-addr)return false;
@@ -55,18 +56,28 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
             be(wire+used,arg);used+=4;
         }
     }
-    HBQueueFrame pending={0};size_t offset=0;
+    HBQueueFrame pending={0};size_t offset=0;bool arrays=false;
     if(used>=12 && wire[0]==0 && wire[1]==8 && wire[2]==0x1d && wire[3]==0x90){
         if(!hb_rsx_clear(wire,12,&pending.argb))return false;
         pending.has_clear=true;offset=12;
     }
     if(used>offset){
-        if(!hb_rsx_immediate(wire+offset,used-offset,&pending.scene))return false;
+        /* The existing immediate profile begins with BEGIN. Arrays start by
+         * binding attributes or invalidating cache; no heuristic data fallback. */
+        const uint8_t *cmd=wire+offset;
+        unsigned first=(((unsigned)cmd[2]<<8)|cmd[3])&0x1ffc;
+        if(first==0x1808){
+            if(!hb_rsx_immediate(cmd,used-offset,&pending.scene))return false;
+        }else {
+            if(!hb_rsx_arrays(cmd,used-offset,s,q->base,q->io,q->size,&pending.scene))return false;
+            arrays=true;
+        }
         pending.has_scene=true;
     }
     /* All parsing completed: only now acknowledge GET and publish effects. */
     if(r.spent && ppu_write(s,(uint64_t)q->ctrl+4,4,put)!=PPU_OK)return false;
     *out=pending;
+    if(arrays){q->array_frames++;q->vertices_fetched+=pending.scene.count;}
     if(r.spent){q->get=(uint32_t)put;q->drains++;if(wrapped)q->wraps++;}
     return true;
 }

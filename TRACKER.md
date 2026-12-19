@@ -10,7 +10,7 @@ State is based on observed tests, not planned support. The target title is **not
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only six functions across two modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
-| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and a guest RAM PUT/GET queue; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
+| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 non-indexed arrays; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Original scene reads normal pad input via imported sys_io functions; legacy diagnostic guests can also read a snapshot or request an AVAudioEngine PCM beep | Guest-driven CellAudio, additional pad modes/functions and physical device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
@@ -163,3 +163,23 @@ immediate coordinates. No change to the missing authorized title input.
 [Two-module pad Actions](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50482831700)
 passed all five jobs. Downloaded exact-commit Cell Valley artifact verified all
 12,274 sampled geometry pixels per frame; guest frame 2→688 in one PID 4455.
+
+23. Bounded guest vertex arrays: the original streaming guest converts its
+mesh into 207 interleaved F32x2/U8x4 vertices in guest IO memory, including
+the camera transform, and publishes an **84-byte** clear + attributes + draw
+batch. Its x/y/color values for all 207 vertices match the separate source
+asset. The consumer handles main-memory offsets, independent strides, nonzero
+start indices and fractional XY without rounding and never reads outside its
+one IO aperture. Unsupported formats, locations, frequency, excessive count,
+late NaN/infinity or out-of-range coordinates and nonopaque colors reject
+before GET/scene/counters commit. A second independent queue submission of
+the same packet reflects modified vertex bytes. Both legacy immediate and
+array rendering remain under test. The simulator proof now also requires
+one successful array frame and 207 actual vertex fetches per guest frame.
+
+[Word-rotate CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50483096514)
+passed all five jobs; its downloaded Cell Valley artifact matched all 12,274
+geometry samples per frame, count 2→557 (one PID 4522). Future generic work
+includes indexed drawing, broader attribute/state formats, shader and texture
+support and real GCM initialization. No title input, title frame, physical
+device or general compatibility claim.

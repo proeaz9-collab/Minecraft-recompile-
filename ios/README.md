@@ -159,3 +159,10 @@ shift of its own. The host supplies one virtual controller, project-local queue 
 a cooperative present boundary. The packaged guest publishes clear and draw
 methods by writing a guest-memory PUT register; the host writes GET back. Set `HB_BIND_HOMEBREW=1` for custom authored ELFs
 that require this narrow combined profile.
+
+The default queued scene now uses an 84-byte clear + attribute bind + batch
+command stream for 207 vertices. Positions (two F32s) and RGBA colors
+(four U8s) are read from the same mapped guest IO aperture, not the pushbuffer
+command arguments. The fixed Metal shader is unchanged. The simulator's proof
+JSON includes array-frame and vertex-fetch counters. Physical iPhone behavior
+and the retail title have not been verified.

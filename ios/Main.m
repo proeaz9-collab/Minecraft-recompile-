@@ -240,6 +240,7 @@
         _sceneMarker=nil;
         NSDictionary *proof=@{@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
                               @"queue_drains":@(_machine.queue.drains),@"queue_wraps":@(_machine.queue.wraps),
+                              @"array_frames":@(_machine.queue.array_frames),@"vertices_fetched":@(_machine.queue.vertices_fetched),
                               @"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
         NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
         [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-proof.json"] atomically:YES];
