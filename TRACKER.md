@@ -708,3 +708,18 @@ returning 42. It refuses to run on Linux. The independent local verifier
 reads real PPM/BGRA outputs and additionally checks genuine guest output
 on artificial phone canvases (not Simulator screenshots). See ios/README.md
 for exact entry points and remaining Apple/device requirements.
+
+48. **Local: SPU call and return instructions for ordinary homebrew.**
+The bounded SPU runtime accepts `brsl`, `brasl` and the standard
+no-interrupt forms of `bi` and `bisl`. Links hold the following PC in the
+preferred word and zero the other words. Indirect branch addresses are
+aligned and masked to local store. Aliased source/link registers read the
+old target before writing the new link. Interrupt-changing forms remain
+unsupported and leave the instruction and registers unchanged on rejection.
+Encoding and behavior follow the [SPU ISA 1.2, pp. 176–181](https://arcb.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf#page=176).
+
+`runtime/cell/test.sh` checks boundary and rejection cases, then runs an
+original SPU ELF through the standalone runner. The ELF returns across
+three nested relative, absolute and indirect calls, reporting 42 and all
+three expected return addresses. A short instruction budget must still
+stop it before exit. This does not implement SPU interrupts or firmware.

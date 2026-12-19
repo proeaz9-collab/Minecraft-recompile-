@@ -107,6 +107,33 @@ static void test_control(void) {
     assert(spu_step(&s)==SPU_CONTINUE && s.pc==0);
     s.pc=2; assert(spu_step(&s)==SPU_BAD_PC);
 }
+static void test_subroutine_edges(void) {
+    static const uint32_t wrapped[4]={0,0,0,0}, absolute[4]={0x84,0,0,0},
+        indirect[4]={0x24,0,0,0};
+    spu_reset(&s);
+    memset(s.reg[5],0xff,sizeof s.reg[5]);
+    s.pc=SPU_LS_SIZE-4;emit(s.pc,0x33000105u); /* brsl $5,+8 */
+    assert(spu_step(&s)==SPU_CONTINUE && s.pc==4 && !memcmp(s.reg[5],wrapped,sizeof wrapped));
+    emit(4,0x337fff85u); /* brsl $5,-4 */
+    assert(spu_step(&s)==SPU_CONTINUE && !s.pc && s.reg[5][0]==8);
+    memset(s.reg[5],0xff,sizeof s.reg[5]);
+    s.pc=0x80;emit(s.pc,0x317fff85u); /* brasl $5,0x3fffc */
+    assert(spu_step(&s)==SPU_CONTINUE && s.pc==SPU_LS_SIZE-4 &&
+           !memcmp(s.reg[5],absolute,sizeof absolute));
+    memset(s.reg[5],0xff,sizeof s.reg[5]);
+    s.reg[5][0]=0xa0040093u; s.pc=0x20;emit(s.pc,0x35200285u); /* bisl $5,$5 */
+    assert(spu_step(&s)==SPU_CONTINUE && s.pc==0x90 && !memcmp(s.reg[5],indirect,sizeof indirect));
+    emit(s.pc,0x35000280u); /* bi $5 */
+    assert(spu_step(&s)==SPU_CONTINUE && s.pc==0x24 && !memcmp(s.reg[5],indirect,sizeof indirect));
+    for(unsigned control=1;control<4;control++){
+        emit(s.pc,0x35200285u | control<<18);
+        assert(spu_step(&s)==SPU_BAD_OPCODE && s.pc==0x24 &&
+               !memcmp(s.reg[5],indirect,sizeof indirect));
+        emit(s.pc,0x35000280u | control<<18);
+        assert(spu_step(&s)==SPU_BAD_OPCODE && s.pc==0x24 &&
+               !memcmp(s.reg[5],indirect,sizeof indirect));
+    }
+}
 static void test_lv2(void) {
     uint64_t regs[32] = {0}, prev[32];
     PpuState guest = {0}; guest.r[11] = 147;
@@ -324,9 +351,9 @@ static void test_user_memory(void) {
 
 int main(void) {
     test_mailbox_program(); test_count_and_fifo(); test_ls(); test_vector();
-    test_control(); test_lv2(); test_user_memory(); test_pad();
+    test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
-    puts("cell: 13 SPU/MFC/LV2/CellPad test groups passed");
+    puts("cell: 14 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

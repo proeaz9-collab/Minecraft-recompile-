@@ -159,6 +159,16 @@ SpuResult spu_step(Spu *s) {
             if ((op & ~7u) == 0x1a0) s->reg[t][k] = read_be(s->ls + address + k * 4u);
             else write_be(s->ls + address + k * 4u, s->reg[t][k]);
         }
+    } else if ((op & ~3u) == 0x198 || (op & ~3u) == 0x188) {
+        /* brsl / brasl: links hold the following PC in the preferred word. */
+        const uint32_t target = ((op & ~3u) == 0x198 ? s->pc : 0) + (sx(i16,16) << 2);
+        scalar(s->reg[t],next);
+        next = target & PC_MASK;
+    } else if ((op == 0x1a8 || op == 0x1a9) && b == 0 && (op == 0x1a9 || t == 0)) {
+        /* Canonical no-interrupt bi / bisl. Read RA before overwriting RT. */
+        const uint32_t target = s->reg[a][0] & PC_MASK;
+        if (op == 0x1a9) scalar(s->reg[t],next);
+        next = target;
     } else if ((op & ~3u) == 0x190 || (op & ~3u) == 0x100 || (op & ~3u) == 0x108) {
         bool take = (op & ~3u) == 0x190 ||
                     ((op & ~3u) == 0x100 ? s->reg[t][0] == 0 : s->reg[t][0] != 0);

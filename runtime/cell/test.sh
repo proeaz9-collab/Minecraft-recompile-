@@ -3,20 +3,34 @@ set -eu
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+run() {
+    if [ -n "${HB_CELL_TEST_RUNNER:-}" ];then
+        "$HB_CELL_TEST_RUNNER" "$@"
+    else
+        "$@"
+    fi
+}
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c lv2.c ppu_lv2.c rofs.c pad.c ppu_dma.c ../ppu.c test.c -o "$tmp/test-cell"
-"$tmp/test-cell"
+run "$tmp/test-cell"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c lv2.c ppu_lv2.c rofs.c ../ppu.c test_rofs.c -o "$tmp/test-fs"
-"$tmp/test-fs"
+run "$tmp/test-fs"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 ../ppu.c pad.c ppu_pad.c test_ppu_pad.c -o "$tmp/test-pad"
-"$tmp/test-pad"
+run "$tmp/test-pad"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c test_spu_elf.c -o "$tmp/test-elf"
-"$tmp/test-elf" "$tmp/sample.elf"
+run "$tmp/test-elf" "$tmp/sample.elf"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -O2 spu.c spu_elf.c spu_run.c -o "$tmp/spu-run"
-"$tmp/spu-run" "$tmp/sample.elf" 4 43 > "$tmp/report"
+run "$tmp/spu-run" "$tmp/sample.elf" 4 43 > "$tmp/report"
 printf 'mailbox: 0x0000002a\nstopped: 0x1234\n' > "$tmp/expected"
 diff -u "$tmp/expected" "$tmp/report"
-if "$tmp/spu-run" "$tmp/sample.elf" 3 43 > "$tmp/short-report" 2> "$tmp/short-log"; then exit 1; fi
+if run "$tmp/spu-run" "$tmp/sample.elf" 3 43 > "$tmp/short-report" 2> "$tmp/short-log"; then exit 1; fi
 grep -q 'instruction budget exhausted' "$tmp/short-log"
-if "$tmp/spu-run" "$tmp/sample.elf" > "$tmp/empty-report" 2> "$tmp/empty-log"; then exit 1; fi
+if run "$tmp/spu-run" "$tmp/sample.elf" > "$tmp/empty-report" 2> "$tmp/empty-log"; then exit 1; fi
 grep -q 'waiting for an inbound mailbox word' "$tmp/empty-log"
 echo 'spu-run: fixture, instruction budget, and stalled mailbox CLI checks passed'
+python3 -B ../../examples/make_spu_link_fixture.py "$tmp/links.elf"
+run "$tmp/spu-run" "$tmp/links.elf" 16 > "$tmp/links-report"
+printf 'mailbox: 0x0000002a\nmailbox: 0x00000208\nmailbox: 0x0000022c\nmailbox: 0x00000240\nstopped: 0x0102\n' > "$tmp/links-expected"
+diff -u "$tmp/links-expected" "$tmp/links-report"
+if run "$tmp/spu-run" "$tmp/links.elf" 12 > "$tmp/links-short" 2> "$tmp/links-short-log"; then exit 1; fi
+grep -q 'instruction budget exhausted' "$tmp/links-short-log"
+echo 'spu-run: nested relative, absolute and indirect calls, all link words and instruction budget verified'
