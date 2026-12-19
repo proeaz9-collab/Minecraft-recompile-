@@ -410,3 +410,14 @@ with unchanged guest memory and counters on failure. Local x86-64 Linux
 verification only; no CI or iOS launch for this change. The previous
 fixed-function and dimensional restrictions remain. Neither the guest
 nor any of these frames is Minecraft.
+
+The same unmodified eight-flip ELF was translated twice using the actual
+scanout bridge, once for x86-64 Linux and once for statically linked
+AArch64 Linux under QEMU user-mode. Both ran the complete guest and
+checked all eight flips, and their final PPM files matched byte-for-byte.
+Reproduce with `HB_SCANOUT_OUTPUT=/absolute/path/scanout.elf bash
+examples/test_psl1ght.sh` and then `CC=<target-compiler-wrapper>
+HB_RUNNER=<runner> HB_SCANOUT_PPM=<final.ppm> bash
+examples/test_scanout_target.sh /absolute/path/scanout.elf`.
+Omit HB_RUNNER to run natively. This test does not require an Apple SDK
+and is not an iOS Simulator, device, IPA, or Metal execution.

@@ -163,33 +163,35 @@ static bool target_plan(const uint8_t *p,size_t len,LocalTarget *v){
             uint32_t arg=from_be(p+at);unsigned bit=0;
             if(v->clear){
                 if(method!=0x100 || arg)return false; /* only ordinary trailing NOP before a draw */
-            }else switch(method){
-            case 0x194:bit=1;if(arg!=0xfeed0000)return false;break; /* color0 DMA: local */
-            case 0x200:bit=2;if(arg!=((uint32_t)HB_SCAN_W<<16))return false;break;
-            case 0x204:bit=4;if(arg!=((uint32_t)HB_SCAN_H<<16))return false;break;
-            case 0x208:bit=8;if(arg!=0x03040128)return false;break; /* linear A8R8G8B8 */
-            case 0x20c:bit=16;v->pitch=arg;break;
-            case 0x210:bit=32;v->offset=arg;break;
-            case 0x220:bit=64;if(arg!=1)return false;break;
-            case 0x8c0:bit=128;v->x=arg&65535;v->w=arg>>16;break;
-            case 0x8c4:bit=256;v->y=arg&65535;v->h=arg>>16;break;
-            case 0x1a00:bit=1u<<10;v->texture.offset=arg;break;/* slot 0 */
-            case 0x1a04:
-                bit=1u<<11;
-                /* 2D, linear A8R8G8B8, normalized, one level. PSL1GHT
-                 * LoadTexture encodes the location as 1 (local) or 2 (main). */
-                if(arg!=0x0001a529 && arg!=0x0001a52a)return false;
-                v->texture.local=arg==0x0001a529;
-                break;
-            case 0x1a08:bit=1u<<12;if(arg!=0x00030303)return false;break;/* clamp to edge */
-            case 0x1a0c:bit=1u<<13;if(arg!=0x80000000)return false;break;/* enabled, mip 0 */
-            case 0x1a10:bit=1u<<14;if(arg!=0x0000aae4)return false;break;/* identity ARGB remap */
-            case 0x1a14:bit=1u<<15;if(arg!=0x01012000)return false;break;/* point min/mag, neutral bias */
-            case 0x1a18:bit=1u<<16;v->texture.w=arg>>16;v->texture.h=arg&65535;break;
-            case 0x1840:bit=1u<<17;if(arg>>16!=0x10)return false;v->texture.pitch=arg&65535;break;/* depth 1 */
-            case 0x1d90:bit=color;v->color=arg;break;
-            case 0x1d94:if((seen&(setup|color))!=(setup|color) || arg!=0xf0)return false;v->clear=true;break;
-            default:return false;
+            }else{
+                switch(method){
+                case 0x194:bit=1;if(arg!=0xfeed0000)return false;break; /* color0 DMA: local */
+                case 0x200:bit=2;if(arg!=((uint32_t)HB_SCAN_W<<16))return false;break;
+                case 0x204:bit=4;if(arg!=((uint32_t)HB_SCAN_H<<16))return false;break;
+                case 0x208:bit=8;if(arg!=0x03040128)return false;break; /* linear A8R8G8B8 */
+                case 0x20c:bit=16;v->pitch=arg;break;
+                case 0x210:bit=32;v->offset=arg;break;
+                case 0x220:bit=64;if(arg!=1)return false;break;
+                case 0x8c0:bit=128;v->x=arg&65535;v->w=arg>>16;break;
+                case 0x8c4:bit=256;v->y=arg&65535;v->h=arg>>16;break;
+                case 0x1a00:bit=1u<<10;v->texture.offset=arg;break;/* slot 0 */
+                case 0x1a04:
+                    bit=1u<<11;
+                    /* 2D, linear A8R8G8B8, normalized, one level. PSL1GHT
+                     * LoadTexture encodes the location as 1 (local) or 2 (main). */
+                    if(arg!=0x0001a529 && arg!=0x0001a52a)return false;
+                    v->texture.local=arg==0x0001a529;
+                    break;
+                case 0x1a08:bit=1u<<12;if(arg!=0x00030303)return false;break;/* clamp to edge */
+                case 0x1a0c:bit=1u<<13;if(arg!=0x80000000)return false;break;/* enabled, mip 0 */
+                case 0x1a10:bit=1u<<14;if(arg!=0x0000aae4)return false;break;/* identity ARGB remap */
+                case 0x1a14:bit=1u<<15;if(arg!=0x01012000)return false;break;/* point min/mag, neutral bias */
+                case 0x1a18:bit=1u<<16;v->texture.w=arg>>16;v->texture.h=arg&65535;break;
+                case 0x1840:bit=1u<<17;if(arg>>16!=0x10)return false;v->texture.pitch=arg&65535;break;/* depth 1 */
+                case 0x1d90:bit=color;v->color=arg;break;
+                case 0x1d94:if((seen&(setup|color))!=(setup|color) || arg!=0xf0)return false;v->clear=true;break;
+                default:return false;
+                }
             }
             if(seen&bit)return false;
             seen|=bit;
