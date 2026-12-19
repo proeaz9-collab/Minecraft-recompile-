@@ -10,6 +10,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 app="$tmp/Payload/HomebrewAOT.app"
 mkdir -p "$app"
+if [[ -n "${HB_BUILD_INFO:-}" ]]; then
+    install -m 644 "$HB_BUILD_INFO" "$app/build-info.json"
+fi
 elf="${HB_ELF:-$tmp/demo.elf}"
 if [[ -z "${HB_ELF:-}" ]]; then python3 examples/make_demo.py "$elf"; fi
 python3 tools/ppu_aot.py "$elf" -o "$tmp/guest.c"

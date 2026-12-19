@@ -28,3 +28,15 @@ Freestanding direct entries and three-word ELFv1 entry descriptors are accepted.
 - [iOS build and controls](ios/README.md): On macOS with Xcode, run `bash ios/build-ipa.sh`. Set `HB_ELF=/path/to/program.elf` to compile a different supported homebrew. The unsigned device IPA needs normal signing to install. The workflow builds the same app on macOS; see the repository Actions tab for actual run status.
 - [Cell runtime](runtime/cell/README.md): `sh runtime/cell/test.sh` exercises the SPU interpreter, three LV2 queries and a CellPad report encoder. The iOS PPU host binds those three LV2 queries. SPU execution, pad import resolution, audio and RSX submission are not driven by guest code.
 - `bash ios/test-host.sh` exercises the portable clear-command decoder, framebuffer, input and audio generation. Metal, touch, controller and speakers require Apple hardware for end-to-end tests.
+
+### Build provenance
+
+GitHub Actions runs a compiler and tests, not an AI model. The job summary,
+the artifact's `build-info.json` sidecar, and the same JSON inside the unsigned
+app record the exact checked-out commit, ref, branch and workflow run, plus
+the requested model and effort when declared. A manual dispatch can label
+that checkout via optional inputs. Otherwise read only terminal
+`AI-Requested-Model` and `AI-Requested-Effort` trailers on HEAD (including
+the actual merge commit for pull-request builds), never its ancestors.
+Missing attribution is unknown. These labels are declarations, not proof
+of model runtime identity or attribution for every change in the repository.

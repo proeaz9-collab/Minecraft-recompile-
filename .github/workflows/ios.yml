@@ -3,6 +3,15 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      contributor_model:
+        description: "Code contributor model requested for this checkout (optional; no secrets)"
+        required: false
+        type: string
+      contributor_effort:
+        description: "Requested reasoning effort (optional; no secrets)"
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -13,6 +22,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Record exact build provenance
+        env:
+          DISPATCH_MODEL: ${{ inputs.contributor_model }}
+          DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
+        run: python3 tools/build_info.py --output build/ios/build-info.json
       - name: Test PPU AOT, ELF input checks and Cell subsystems
         run: |
           python3 -B -m unittest discover -s tests -v
@@ -38,10 +52,14 @@ jobs:
           cc -std=c11 -I runtime runtime/ppu.c "$d/guest.c" "$d/check.c" -o "$d/check"
           "$d/check"
       - name: Compile device ARM64 executable and package unsigned app
+        env:
+          HB_BUILD_INFO: build/ios/build-info.json
         run: bash ios/build-ipa.sh
       - uses: actions/upload-artifact@v4
         with:
           name: HomebrewAOT-iOS-arm64-unsigned
-          path: build/ios/HomebrewAOT-unsigned.ipa
+          path: |
+            build/ios/HomebrewAOT-unsigned.ipa
+            build/ios/build-info.json
           if-no-files-found: error
           retention-days: 7
