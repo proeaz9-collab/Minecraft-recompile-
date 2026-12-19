@@ -106,6 +106,11 @@ static uint32_t stat_file(PpuState *s,const CellAsset *a,uint64_t out) {
 
 uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
     if(s->r[11]==801)return open_file(s,fs);
+    if(s->r[11]==808) {
+        const CellAsset *a=NULL;
+        const uint32_t err=cell_fs_view(s,fs,s->r[3],&a);
+        return err ? err : stat_file(s,a,s->r[4]);
+    }
     if(s->r[11]!=802 && s->r[11]!=804 && s->r[11]!=809 && s->r[11]!=818)return E_ARG;
     uint64_t fd=s->r[3],buf=s->r[4],want=s->r[5],count_out=s->r[6];
     int good=fs && fd>=3 && fd<3+CELL_FS_FDS && fs->fd[fd-3].asset;

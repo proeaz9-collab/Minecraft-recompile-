@@ -887,3 +887,12 @@ exact field offsets and surrounding bytes, closed handles, atomic failure
 for read-only or short result buffers, and preserved reservations on denial.
 The size comes from the mounted buffer; other fields are synthetic and no
 host metadata is read.
+
+63. **Local: read metadata by path before opening a homebrew resource.**
+The public `sysFsStat` import binds to LV2 call 808. It resolves exact
+mounted paths and shares the checked 52-byte serializer with fstat,
+without allocating a handle. The compiled original guest compares stat
+before open with fstat and seek-to-end after open, then reads the expected
+word at its unchanged cursor. The Cell suite checks empty assets, full
+handle tables, missing or malformed paths, and unchanged output and
+reservation after denied lookups. No host filesystem is involved.

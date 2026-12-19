@@ -81,7 +81,7 @@ and [public guest error codes](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/
 A host may mount up to 16 immutable byte buffers, each at most 1 MiB, under
 exact, flat `/app_home/name` entries. Hosts must retain names and bytes.
 The PPU dispatcher accepts an optional `CellFs *` as its context. Calls
-801/802/804/809/818 implement the read-only open/read/close/fstat/seek signatures visible
+801/802/804/808/809/818 implement the read-only open/read/close/stat/fstat/seek signatures visible
 in the [PSL1GHT file wrappers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
 There are eight independent open handles per guest machine. Reads return a
 64-bit big-endian count, including zero at EOF; a call copies at most 64 KiB.
@@ -92,11 +92,14 @@ asset, and returns the position through a writable big-endian 64-bit slot.
 Positions beyond EOF are allowed without changing the file; subsequent reads
 return zero. A negative or overflowing position, invalid origin, closed
 handle or bad result slot leaves the old cursor and guest output unchanged.
-Fstat writes one packed 52-byte big-endian [sysFSStat record](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h)
-for a live handle without moving its cursor. It describes a regular
+Stat by exact mounted path and fstat on a live handle return the same
+packed 52-byte big-endian [sysFSStat record](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h).
+Neither opens a descriptor or modifies its cursor; stat works even when
+all handles are in use. The record describes a regular
 read-only file with the mounted asset length, synthetic zero owner and
 timestamps, and a virtual 4096-byte preferred block size. It does not
-query host metadata or partly write a denied result.
+query host metadata or partly write a denied result. Unmounted names,
+alternate spellings and relative traversal are not resolved.
 Open supports only flag zero and no auxiliary arguments. Writes, directories, mounting a
 device, and resolution to host paths are not implemented. Closing/resetting a
 session drops handles but preserves its host-provided mount definitions.
