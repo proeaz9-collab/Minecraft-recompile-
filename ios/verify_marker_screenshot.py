@@ -33,7 +33,8 @@ def require_proof(row,step,pid,renderer):
               'scanout_valid':not done,'id':0 if done else 3,'flips':0 if done else step,
               'drains':0 if done else 2*step,'clears':0 if done else 2*step,
               'clear_pixels':0 if done else 148*step,'queue_get':0 if done else 4096+144*step,
-              'palette_bytes':12}
+              'flip_pending':False,'flip_status_reads':0 if done else 2*step-1,
+              'flip_status_resets':0 if done else step,'palette_bytes':12}
     for key,val in expected.items():
         if row.get(key)!=val:raise ValueError(f'step {step}, proof {key}: {row.get(key)} != {val}')
 

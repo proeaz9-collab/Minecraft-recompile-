@@ -46,6 +46,7 @@ static void frame(HBGuestMachine *m,const Step *s,unsigned step,uint32_t bg,uint
     assert(rc==PPU_OK && result==0 && m->guest.opened);
     assert(!effects.has_scene && !effects.has_clear && effects.scanout.valid && effects.scanout.id==3);
     assert(m->queue.gcm && m->queue.slots[3].pitch==128 && m->queue.flips==step+1);
+    assert(!m->queue.flip_pending && m->queue.flip_status_resets==step+1 && m->queue.flip_status_reads==2*step+1);
     assert(m->queue.drains==2*(step+1) && m->queue.get==4096+144*(step+1));
     assert(m->queue.surface_clears==2*(step+1) && m->queue.surface_clear_pixels==148*(step+1));
     assert(m->pad.max_ports==1 && m->pad.port0.reported);
@@ -98,5 +99,5 @@ int main(void){
         frame(&b,&path_b[j],j,0xff241351,0xfff7c4ad,0xff36d1d9,dir,'b');
     }
     finish(&a);finish(&b);
-    puts("PSL1GHT controller marker: 1728 exact texels over 12 flips, two isolated guests, hold/release, pitch guard and three bad palettes verified.");
+    puts("PSL1GHT controller marker: 1728 exact texels over 12 flips, two isolated guests, flip status, hold/release, pitch guard and three bad palettes verified.");
 }

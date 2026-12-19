@@ -30,6 +30,7 @@ def main():
     # These fake records never enter the Simulator harness or its evidence folder.
     record={'environment':'iOS Simulator','renderer':'Metal','app_pid':4242,'step':7,
             'input':0x8080,'result':42,'failure':0,'guest_open':False,'scanout_valid':False,
+            'flip_pending':False,'flip_status_reads':0,'flip_status_resets':0,
             'id':0,'flips':0,'drains':0,'clears':0,'clear_pixels':0,'queue_get':0,'palette_bytes':12}
     require_proof(record,7,4242,'Metal')
     for field,value in [('environment','Linux'),('renderer','UIKit'),('app_pid',4243),('result',41),

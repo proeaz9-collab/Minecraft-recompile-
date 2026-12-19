@@ -99,6 +99,12 @@ int hb_display_call(HBRSXQueue *q,PpuState *s,HBScanout *image){
         if(ppu_write(s,out,1,q->active_id)!=PPU_OK)return PPU_MEMORY;
         status=0;break;
     }
+    case HB_GCM_FLIP_STATUS:
+        /* Match normal SDK sample use: a pending flip is nonzero, a
+         * completed software publication is zero. Not a display fence. */
+        q->flip_status_reads++;s->r[3]=q->flip_pending ? 1u : 0u;return PPU_OK;
+    case HB_GCM_RESET_FLIP_STATUS:
+        q->flip_status_resets++;q->flip_pending=true;status=0;break;
     case HB_GCM_FLIP:{
         uint64_t ctx=s->r[3],id=s->r[4],put=0,get=0,current=0;
         if(ctx!=GCM_STATE || id>=8 || !q->slots[id].valid || !q->local_mapped ||
@@ -111,7 +117,7 @@ int hb_display_call(HBRSXQueue *q,PpuState *s,HBScanout *image){
             if(ppu_read(s,(uint64_t)HB_LOCAL_BASE+slot.offset+y*slot.pitch+4*x,4,&px)!=PPU_OK)goto done;
             frame.argb[y*HB_SCAN_W+x]=(uint32_t)px;
         }
-        *image=frame;q->active_id=(unsigned)id;q->flips++;s->r[3]=0;return PPU_YIELD;
+        *image=frame;q->active_id=(unsigned)id;q->flips++;q->flip_pending=false;s->r[3]=0;return PPU_YIELD;
     }
     default:return PPU_SYSCALL;
     }

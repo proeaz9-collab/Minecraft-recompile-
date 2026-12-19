@@ -534,3 +534,24 @@ layouts and rejected a stale release frame and mismatched proof data.
 Host tests and 45 unit tests passed. No Apple binary, unsigned device IPA,
 Simulator launch, physical touch, Metal draw, or Minecraft frame was
 verified for this change.
+
+40. **Local: observable completion of a homebrew software frame.**
+Bind the public gcmResetFlipStatus and gcmGetFlipStatus imports. Follow
+the public PSL1GHT rsxtest sample usage: resetting arms a nonzero pending
+latch and a successfully published frame clears it. Querying does not
+acknowledge or change the latch. A rejected slot, pending FIFO or unreadable
+frame cannot acknowledge anything. The state belongs to one guest; resetting
+does not invalidate its last active display buffer.
+[Public PSL1GHT sample](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/samples/graphics/rsxtest/source/rsxutil.cpp#L174-L193)
+
+The same input/color marker guest now proves twelve pending→completed
+transitions across two interleaved sessions. The guest checks pending
+before each flip and completed upon resume, while the native host checks
+the number of resets and reads at every visible frame. All 1,728 pixels
+matched on x86-64 Linux and emulated ARM64 Linux, including the old frame
+checkpoints. Rejected and unreadable flip cases, sticky reads, graphics
+regressions and 45 module tests passed. The optional iOS test consumes the
+new proof counters and its source/palette preparation was verified locally.
+No VBlank, physical scanout fence, completed Metal present, Apple binary,
+iOS Simulator execution or Minecraft run is claimed. Hardware FIFO
+wait-flip commands and timing are not in this bounded profile.

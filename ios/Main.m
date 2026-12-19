@@ -217,6 +217,8 @@
         @"guest_open":@(_machine.guest.opened!=0),@"scanout_valid":@(_scanout.valid),
         @"id":@(_scanout.id),@"flips":@(_machine.queue.flips),@"drains":@(_machine.queue.drains),
         @"clears":@(_machine.queue.surface_clears),@"clear_pixels":@(_machine.queue.surface_clear_pixels),
+        @"flip_pending":@(_machine.queue.flip_pending),@"flip_status_reads":@(_machine.queue.flip_status_reads),
+        @"flip_status_resets":@(_machine.queue.flip_status_resets),
         @"queue_get":@(_machine.queue.get),@"palette_bytes":@(_bundleMarker.length)
     };
     NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];

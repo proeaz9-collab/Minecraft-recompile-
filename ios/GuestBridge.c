@@ -49,6 +49,7 @@ static int bridge_dispatch(PpuState *s, void *context) {
             if(!hb_rsx_queue_bind(tick->queue,s,s->r[3],s->r[4],s->r[5],s->r[6]))return PPU_SYSCALL;
             s->r[3]=0; return PPU_OK;
         case HB_GCM_CONFIG: case HB_GCM_DISPLAY: case HB_GCM_ACTIVE: case HB_GCM_FLIP:
+        case HB_GCM_FLIP_STATUS: case HB_GCM_RESET_FLIP_STATUS:
             /* A flip snapshots local pixels only after its queue is quiet.
              * Main-drawable overlay effects cannot be mixed with scanout. */
             if(s->r[11]==HB_GCM_FLIP && (tick->pending.has_scene || tick->pending.has_clear))return PPU_SYSCALL;

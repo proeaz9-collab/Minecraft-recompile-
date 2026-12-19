@@ -262,6 +262,10 @@ int main(void){
     assert(!fresh.bound && other.count==original+1 && rd(&other,OUT)==TAG);
     /* Distinct local and main apertures; no layout guessing or host pointers. */
     HBScanout img={.valid=true,.id=7,.argb={TAG}};
+    assert(display(&fresh,&other,&img,HB_GCM_FLIP_STATUS,0,0,0,0,0,PPU_OK)==BAD && !fresh.flip_status_reads);
+    assert(!display(&q,&s,&img,HB_GCM_FLIP_STATUS,0,0,0,0,0,PPU_OK));
+    assert(!display(&q,&s,&img,HB_GCM_RESET_FLIP_STATUS,0,0,0,0,0,PPU_OK) && q.flip_pending);
+    assert(display(&q,&s,&img,HB_GCM_FLIP_STATUS,0,0,0,0,0,PPU_OK)==1 && q.flip_status_reads==2);
     const uint32_t cfg=0x14000;
     assert(ppu_map(&s,cfg,24,PPU_R|PPU_W,NULL,0)==PPU_OK);
     assert(display(&q,&s,&img,HB_GCM_CONFIG,READONLY,0,0,0,0,PPU_OK)==BAD && !q.local_mapped);
@@ -286,15 +290,27 @@ int main(void){
     assert(display(&q,&s,&img,HB_GCM_FLIP,ctx,2,0,0,0,PPU_OK)==BAD);
     assert(ppu_write(&s,ctrl,4,4096)==PPU_OK && ppu_write(&s,ctx+8,4,IO+4100)==PPU_OK);
     assert(display(&q,&s,&img,HB_GCM_FLIP,ctx,2,0,0,0,PPU_OK)==BAD);
-    assert(img.id==7 && img.argb[0]==TAG && q.flips==0);
+    assert(img.id==7 && img.argb[0]==TAG && q.flips==0 && q.flip_pending);
     assert(ppu_write(&s,ctx+8,4,IO+4096)==PPU_OK);
+    unsigned region=0;while(region<s.count && s.regions[region].base!=HB_LOCAL_BASE)region++;
+    assert(region<s.count);s.regions[region].flags=PPU_W;
+    assert(display(&q,&s,&img,HB_GCM_FLIP,ctx,2,0,0,0,PPU_OK)==BAD && q.flip_pending);
+    assert(img.id==7 && img.argb[0]==TAG && q.flips==0);
+    s.regions[region].flags=PPU_R|PPU_W;
     assert(ppu_write(&s,HB_LOCAL_BASE+64+128*8+4*15,4,TAG)==PPU_OK);
     assert(!display(&q,&s,&img,HB_GCM_FLIP,ctx,2,0,0,0,PPU_YIELD));
     assert(img.valid && img.id==2 && img.argb[16*9-1]==TAG && q.flips==1);
     assert(!display(&q,&s,&img,HB_GCM_ACTIVE,OUT+8,0,0,0,0,PPU_OK) && rd(&s,OUT+8)==0x02000000);
     assert(display(&q,&s,&img,HB_GCM_ACTIVE,READONLY,0,0,0,0,PPU_OK)==BAD);
+    assert(!q.flip_pending && !display(&q,&s,&img,HB_GCM_FLIP_STATUS,0,0,0,0,0,PPU_OK));
+    assert(!display(&q,&s,&img,HB_GCM_FLIP_STATUS,0,0,0,0,0,PPU_OK)); /* sticky read */
+    assert(!display(&q,&s,&img,HB_GCM_RESET_FLIP_STATUS,0,0,0,0,0,PPU_OK));
+    assert(q.flip_pending && q.flip_status_resets==2 && q.flip_status_reads==4 && q.flips==1);
+    assert(!fresh.flip_pending && !fresh.flip_status_resets && !fresh.flip_status_reads);
+    assert(display(&q,&s,&img,HB_GCM_FLIP_STATUS,0,0,0,0,0,PPU_OK)==1 && q.active_id==2 && img.valid);
     clear_tests(&s,&q);geometry_tests(&s,&q);texture_tests(&s,&q);
     ppu_drop(&other);ppu_drop(&s);
+    puts("Flip status: pending reset, invalid and unreadable frame rollback, completed snapshot, sticky query and state isolation passed.");
     puts("GCM bootstrap: context/control layout, aperture endpoints, invalid sizes, alias/collision rollback and independent sessions passed.");
     puts("Local target: 12 clear/7 draw rollback cases, 18 VRAM endpoint clears, indexed coverage and pitch passed.");
 }

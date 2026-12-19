@@ -18,6 +18,8 @@ extern Control *gcmGetControlRegister(void);
 extern int gcmAddressToOffset(const void *,u32 *);
 extern int gcmSetDisplayBuffer(unsigned char,u32,u32,u32,u32);
 extern int gcmSetFlip(void *,unsigned char);
+extern u32 gcmGetFlipStatus(void);
+extern void gcmResetFlipStatus(void);
 extern int gcmGetCurrentDisplayBufferId(unsigned char *);
 
 static _Alignas(1048576) u32 io[1048576/4];
@@ -62,7 +64,11 @@ unsigned long _initialize(void){
         if(rectangle(c,ctl,out,0,0,16,9,bg) || rectangle(c,ctl,out,x,y,2,2,color))return 19;
         if(fb[32*y+x]!=color || fb[32*(y+1)+x+1]!=color || fb[32*y+16]!=0xffb037df)return 20;
         unsigned char slot=255;
-        if(gcmSetFlip((void *)(unsigned long)ctx,3) || gcmGetCurrentDisplayBufferId(&slot) || slot!=3)return 21;
+        gcmResetFlipStatus();
+        if(gcmGetFlipStatus()==0)return 23;
+        if(gcmSetFlip((void *)(unsigned long)ctx,3))return 21;
+        /* This runs on the next host tick, after the guest yielded a frame. */
+        if(gcmGetFlipStatus()!=0 || gcmGetCurrentDisplayBufferId(&slot) || slot!=3)return 24;
     }
     return ioPadEnd()?22:42;
 }
