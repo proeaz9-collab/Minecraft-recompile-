@@ -160,9 +160,16 @@ a cooperative present boundary. The packaged guest publishes clear and draw
 methods by writing a guest-memory PUT register; the host writes GET back. Set `HB_BIND_HOMEBREW=1` for custom authored ELFs
 that require this narrow combined profile.
 
-The default queued scene now uses an 84-byte clear + attribute bind + batch
+The non-indexed queued scene profile uses an 84-byte clear + attribute bind + batch
 command stream for 207 vertices. Positions (two F32s) and RGBA colors
 (four U8s) are read from the same mapped guest IO aperture, not the pushbuffer
 command arguments. The fixed Metal shader is unchanged. The simulator's proof
 JSON includes array-frame and vertex-fetch counters. Physical iPhone behavior
 and the retail title have not been verified.
+
+The packaged indexed profile instead issues a 96-byte queue submission.
+It transforms 137 unique asset vertices and the consumer expands 207 U16
+indices from guest memory. The simulator proof separately checks actual index
+reads, vertex fetches, queue drains and wraps. The native backend submits
+expanded triangles to Metal. This only verifies the original guest and the
+tested fixed shader.

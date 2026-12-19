@@ -56,7 +56,7 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
             be(wire+used,arg);used+=4;
         }
     }
-    HBQueueFrame pending={0};size_t offset=0;bool arrays=false;
+    HBQueueFrame pending={0};size_t offset=0;bool arrays=false;unsigned index_reads=0;
     if(used>=12 && wire[0]==0 && wire[1]==8 && wire[2]==0x1d && wire[3]==0x90){
         if(!hb_rsx_clear(wire,12,&pending.argb))return false;
         pending.has_clear=true;offset=12;
@@ -69,7 +69,7 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
         if(first==0x1808){
             if(!hb_rsx_immediate(cmd,used-offset,&pending.scene))return false;
         }else {
-            if(!hb_rsx_arrays(cmd,used-offset,s,q->base,q->io,q->size,&pending.scene))return false;
+            if(!hb_rsx_arrays(cmd,used-offset,s,q->base,q->io,q->size,&pending.scene,&index_reads))return false;
             arrays=true;
         }
         pending.has_scene=true;
@@ -77,7 +77,8 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
     /* All parsing completed: only now acknowledge GET and publish effects. */
     if(r.spent && ppu_write(s,(uint64_t)q->ctrl+4,4,put)!=PPU_OK)return false;
     *out=pending;
-    if(arrays){q->array_frames++;q->vertices_fetched+=pending.scene.count;}
+    if(arrays){q->array_frames++;q->vertices_fetched+=pending.scene.count;
+        if(index_reads){q->indexed_frames++;q->indices_fetched+=index_reads;}}
     if(r.spent){q->get=(uint32_t)put;q->drains++;if(wrapped)q->wraps++;}
     return true;
 }

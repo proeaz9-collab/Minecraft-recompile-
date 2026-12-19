@@ -1,7 +1,7 @@
 #include "GuestBridge.h"
 #include "RSXScene.h"
 #include <assert.h>
-#if defined(EXPECT_ASSETS) || defined(EXPECT_QUEUE_FAULT)
+#if defined(EXPECT_ASSETS) || defined(EXPECT_QUEUE_FAULT) || defined(EXPECT_ASSET_REJECT)
 #include <stdio.h>
 int main(int argc,char **argv) {
 #else
@@ -9,17 +9,21 @@ int main(void) {
 #endif
     HBGuestEffects first={0};
     uint64_t result=1234;
-#ifdef EXPECT_QUEUE_FAULT
+#if defined(EXPECT_QUEUE_FAULT) || defined(EXPECT_ASSET_REJECT)
     assert(argc==2);
     FILE *fp=fopen(argv[1],"rb");assert(fp);
     uint8_t buf[8192];size_t n=fread(buf,1,sizeof buf,fp);assert(n>64 && feof(fp) && !fclose(fp));
     HBGuestMachine m={0};assert(cell_fs_mount(&m.files,"/app_home/cell-valley.mesh",buf,n));
-    /* Guest publishes a real clear + draw followed by a malformed END.
-     * No part of the attempted frame is visible across either host call. */
+    /* Negative profiles: reject an invalid asset before submission or a
+     * malformed GPU command/index range before publishing the frame. */
     first.argb=123;first.scene.count=45;
+#ifdef EXPECT_ASSET_REJECT
+    assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_OK && result==UINT64_MAX && !first.has_scene && !first.has_clear);
+#else
     assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_SYSCALL);
     assert(result==1234 && first.argb==123 && first.scene.count==45 && !first.has_clear && !first.has_scene);
     assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_SYSCALL);
+#endif
     hb_machine_reset(&m);
 #elif defined(EXPECT_SCENE_FAULT)
     assert(hb_guest_tick(10000,0,&result,&first)==PPU_SYSCALL);
@@ -52,22 +56,36 @@ int main(void) {
     assert(ppu_read(&m.guest.cpu,m.queue.ctrl,4,&put)==PPU_OK);
     assert(ppu_read(&m.guest.cpu,m.queue.ctrl+4,4,&get)==PPU_OK && get==put && get==m.queue.get);
     assert(get>m.queue.io && get<m.queue.io+m.queue.size && first.has_clear && first.argb==0xff1c3352);
+    unsigned first_index=0;
 #ifdef EXPECT_ARRAYS
     /* Array submission is compact and independent of vertex count; observed
      * GET points past a 12-byte clear and 18 words, not an immediate stream. */
-    assert(m.queue.get-m.queue.io==84 && m.queue.array_frames==3 && m.queue.vertices_fetched==3*first.scene.count);
+    assert(m.queue.array_frames==3 && m.queue.vertices_fetched==3*first.scene.count);
+#ifdef EXPECT_INDEXED
+    unsigned unique=(unsigned)bytes[4]*256+bytes[5],indices=(unsigned)bytes[6]*256+bytes[7];
+    assert(unique==137 && indices==207 && m.queue.get-m.queue.io==96);
+    assert(m.queue.indexed_frames==3 && m.queue.indices_fetched==3*indices);
+    unsigned offset=8+12*unique;
+    first_index=(unsigned)bytes[offset]*256+bytes[offset+1];assert(first_index!=0);
+#else
+    assert(m.queue.get-m.queue.io==84 && !m.queue.indices_fetched);
+#endif
     for(unsigned i=0;i<first.scene.count;i++){
-        uint32_t words[3]={0,0,0};
-        for(unsigned j=0;j<3;j++)for(unsigned k=0;k<4;k++)words[j]=(words[j]<<8)|bytes[8+12*i+4*j+k];
+        uint32_t words[3]={0,0,0};unsigned v=i;
+#ifdef EXPECT_INDEXED
+        v=(unsigned)bytes[offset+2*i]*256+bytes[offset+2*i+1];assert(v<unique);
+#endif
+        for(unsigned j=0;j<3;j++)for(unsigned k=0;k<4;k++)words[j]=(words[j]<<8)|bytes[8+12*v+4*j+k];
         assert(first.scene.v[i].x==(float)words[0] && first.scene.v[i].y==(float)words[1] && first.scene.v[i].argb==words[2]);
     }
-    uint64_t color=0;assert(ppu_read(&m.guest.cpu,m.queue.base+0x1008,4,&color)==PPU_OK && color==0xf9cd83ff);
+    uint64_t color=0;assert(ppu_read(&m.guest.cpu,m.queue.base+0x1008+12*first_index,4,&color)==PPU_OK && color==0xf9cd83ff);
 #endif
     uint32_t original=first.scene.v[0].argb;
     assert(original==0xfff9cd83);
     hb_machine_reset(&m); m=(HBGuestMachine){0};
     /* Change the first asset vertex color (not guest code). New scene must track it. */
-    bytes[16]=0xff; bytes[17]=0x01; bytes[18]=0x02; bytes[19]=0x03;
+    unsigned component=16+12*first_index;
+    bytes[component]=0xff; bytes[component+1]=0x01; bytes[component+2]=0x02; bytes[component+3]=0x03;
     assert(cell_fs_mount(&m.files,"/app_home/cell-valley.mesh",bytes,n));
     assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_OK && first.has_scene);
     assert(first.scene.v[0].argb==0xff010203 && result==1);

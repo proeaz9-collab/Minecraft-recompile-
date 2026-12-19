@@ -12,9 +12,9 @@ static bool address(const Array *a,uint32_t index,uint32_t base,uint32_t io,uint
     *out=(uint64_t)base+delta; return true;
 }
 static float f32(uint64_t bits){uint32_t v=(uint32_t)bits;float f;memcpy(&f,&v,4);return f;}
-bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_t io,uint32_t size,HBScene *out){
-    if(!p || !s || !out || !len || len%4 || len>HB_RSX_DRAW_MAX)return false;
-    HBScene next={0};Array pos={0},col={0};unsigned phase=0;
+bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_t io,uint32_t size,HBScene *out,unsigned *index_reads){
+    if(!p || !s || !out || !index_reads || !len || len%4 || len>HB_RSX_DRAW_MAX)return false;
+    HBScene next={0};Array pos={0},col={0},idx={0};unsigned phase=0,reads=0;
     while(len){
         uint32_t h=load32(p);p+=4;len-=4;
         unsigned count=(h>>18)&0x7ff,method=h&0x1ffc;
@@ -31,18 +31,33 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
                 if(v>>16 || (v&255)!=(a==&pos ? 0x22u : 0x44u))return false;
                 a->stride=(v>>8)&255;a->have_format=true;
                 if(a==&pos ? (a->stride<8 || a->stride%4) : a->stride<4)return false;
+            }else if(!phase && method==0x181c){
+                if(v>0x0fffffffu)return false;
+                idx.offset=v;idx.have_offset=true;
+            }else if(!phase && method==0x1820){
+                /* Only CELL/main-memory U32=0x01 or U16=0x11. */
+                if(v!=0x01 && v!=0x11)return false;
+                idx.stride=v==0x11 ? 2 : 4; idx.have_format=true;
             }else if(!phase && method==0x1714 && v==0){
                 /* Synchronous reader: accepted vertex-cache invalidate is a no-op. */
             }else if(method==0x1808){
                 if(!phase && v==5 && pos.have_format && pos.have_offset && col.have_format && col.have_offset)phase=1;
                 else if(phase==1 && !v && next.count && !(next.count%3))phase=2;
                 else return false;
-            }else if(phase==1 && method==0x1814){
+            }else if(phase==1 && (method==0x1814 || method==0x1824)){
                 uint32_t first=v&0xffffff;unsigned n=(v>>24)+1;
                 if(n>HB_SCENE_MAX_VERTICES-next.count)return false;
                 for(unsigned k=0;k<n;k++){
                     uint64_t xy,rgba,bx,by,bc;
-                    if(!address(&pos,first+k,base,io,size,8,&xy) || !address(&col,first+k,base,io,size,4,&rgba) ||
+                    uint32_t vertex=first+k;
+                    if(method==0x1824){
+                        uint64_t ea,index;
+                        if(!idx.have_format || idx.offset%idx.stride ||
+                           !address(&idx,vertex,base,io,size,idx.stride,&ea) ||
+                           ppu_read(s,ea,idx.stride,&index)!=PPU_OK || index>=HB_SCENE_MAX_VERTICES)return false;
+                        vertex=(uint32_t)index;reads++;
+                    }
+                    if(!address(&pos,vertex,base,io,size,8,&xy) || !address(&col,vertex,base,io,size,4,&rgba) ||
                        ppu_read(s,xy,4,&bx)!=PPU_OK || ppu_read(s,xy+4,4,&by)!=PPU_OK ||
                        ppu_read(s,rgba,4,&bc)!=PPU_OK)return false;
                     float x=f32(bx),y=f32(by);
@@ -54,5 +69,5 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
         }
     }
     if(phase!=2)return false;
-    *out=next;return true;
+    *out=next;*index_reads=reads;return true;
 }

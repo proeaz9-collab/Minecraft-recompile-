@@ -8,7 +8,7 @@ enum { HB_QUEUE_MIN=64, HB_QUEUE_MAX=16384, HB_QUEUE_WORD_BUDGET=1024 };
 typedef struct {
     bool bound;
     uint32_t ctrl,base,size,io,get;
-    uint64_t drains,wraps,array_frames,vertices_fetched;
+    uint64_t drains,wraps,array_frames,vertices_fetched,indexed_frames,indices_fetched;
 } HBRSXQueue;
 bool hb_rsx_queue_bind(HBRSXQueue *q,PpuState *s,uint64_t ctrl,uint64_t base,uint64_t size,uint64_t io);
 typedef struct { bool has_scene,has_clear; uint32_t argb; HBScene scene; } HBQueueFrame;

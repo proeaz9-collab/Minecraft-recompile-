@@ -221,9 +221,24 @@ Formats, alignment, stride, first/count, fetch windows, finite viewport
 coordinates and opaque colors are checked before any result is published.
 Fractional positions are preserved. The fixture deliberately uses pixel-space
 XY and a fixed shader; this is not a general vertex program, texture pipeline
-or indexed renderer. `bash ios/test-scene.sh` covers independently authored
+in that non-indexed profile. `bash ios/test-scene.sh` covers independently authored
 array commands (separate buffers/strides and nonzero first), changed bytes,
 late errors and the whole translated guest. The exact iOS Simulator proof
 includes real per-run fetch counters and two independently checked screenshots.
 Public method definitions: [PSL1GHT NV40 register constants](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
 and [guest bind/draw producer](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+
+### Indexed triangle lists
+
+The packaged test scene uses 137 unique vertices and 207 real U16 indices to
+reconstruct the original Cell Valley triangles. Its separate asset is 2,072
+bytes. The PPU validates the mesh and writes the index list in its guest IO
+window; the consumer accepts ordinary offset/type/location and indexed batch
+methods. Big-endian U16 and U32 are supported with a bounded 0–239 index
+range, nonzero element start, and repeated/out-of-order elements. Attributes
+are expanded for the fixed Metal triangle pipeline: this is **guest indexed
+submission**, not a native Metal indexed command. Restart, other primitive
+types, arbitrary vertex formats and broadly compatible GCM setup are not
+supported. `bash ios/test-scene.sh` exercises both widths, data-only changes,
+out-of-range detection and frame rollback, plus positive/negative translated
+guest runs. [Public indexed-draw encoding](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).

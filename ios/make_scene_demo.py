@@ -69,16 +69,32 @@ def d(op,t,a,i):return op<<26|t<<21|a<<16|(i&65535)
 def x(t,a,b,xo):return 31<<26|t<<21|a<<16|b<<11|xo<<1
 def li(t,i):return d(14,t,0,i)
 
-def scene_asset(corrupt=False):
+def indexed_geometry(vertices):
+    # Deterministic unique table, deliberately not traversal order. Shared
+    # (x,y,color) tuples can genuinely reuse transformed vertex attributes.
+    unique=sorted(set(vertices)); lookup={v:i for i,v in enumerate(unique)}
+    return unique,[lookup[v] for v in vertices]
+
+def scene_asset(corrupt=False,indexed=False):
     vertices=mesh()
+    if indexed:
+        unique,indices=indexed_geometry(vertices)
+        if corrupt:indices[-1]=65535
+        packed=struct.pack(">IHH",0x48424958,len(unique),len(indices))
+        packed+=b"".join(struct.pack(">III",*v) for v in unique)
+        packed+=struct.pack(">"+str(len(indices))+"H",*indices)
+        return packed+bytes(-len(packed)%4)+struct.pack(">I",0x4842454e)
     packet=struct.pack(">II",0x48425343,len(vertices))
     packet+=b"".join(struct.pack(">III",vx,vy,c) for vx,vy,c in vertices)
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False,queue=False,arrays=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False,queue=False,arrays=False,indexed=False,bad_index_window=False):
     vertices=mesh()
-    packet=scene_asset(corrupt)
+    packet=scene_asset(corrupt,indexed)
+    if bad_index_window and not indexed:raise ValueError("bad index window requires indexed fixture")
+    if indexed and not arrays:raise ValueError("indexed fixture requires arrays")
+    vertex_count=len(indexed_geometry(vertices)[0]) if indexed else len(vertices)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
     sc=0x44000002
     if imports and not external:raise ValueError('import demo needs its separate asset')
@@ -118,6 +134,17 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
                  d(58,3,1,80),d(11,0,3,len(packet)),0x4c820020,
                  d(32,3,1,72),*call(804),*check]
         source=14
+        if indexed:
+            # Check the original indexed mesh header, counts and tail in PPU
+            # code. Copy its big-endian indices once into the mapped IO window.
+            body += [li(3,-1),d(32,6,source,0),d(15,7,0,0x4842),d(24,7,7,0x4958),x(0,6,7,0),0x4c820020,
+                     d(40,6,source,4),d(11,0,6,vertex_count),0x4c820020,
+                     d(40,6,source,6),d(11,0,6,len(vertices)),0x4c820020,
+                     d(32,6,source,len(packet)-4),d(15,7,0,0x4842),d(24,7,7,0x454e),x(0,6,7,0),0x4c820020,
+                     d(14,12,8,0x1c00),d(14,5,source,8+12*vertex_count),li(7,len(vertices)),x(7,9,0,467)]
+            loop=len(body)
+            body += [d(40,6,5,0),d(10,0,6,vertex_count),0x4c800020,d(44,6,12,0),d(14,5,5,2),d(14,12,12,2)]
+            body.append(0x42000000|(4*(loop-len(body))&0xfffc))
     if pad:body += [li(3,1),*call('init'),*check]
     if queue:
         # Fixed setup only: register our guest RAM ring and a control record.
@@ -127,6 +154,9 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
             # aperture. Offset 0x11000 is the start of the guest-written vertices.
             cmds=[0x41740,0xc22,0x41680,0x80011000,0x4174c,0xc44,0x4168c,0x80011008,
                   0x400c1714,0,0,0,0x41808,5,0x41814,(len(vertices)-1)<<24,0x41808,1 if corrupt else 0]
+            if indexed:
+                cmds=cmds[:12]+[0x8181c,0x11ffc if bad_index_window else 0x11c00,0x11,0x41808,5,0x41824,(len(vertices)-1)<<24,0x41808,0]
+                assert 0x1000+12*vertex_count<=0x1c00 and 0x1c00+2*len(vertices)<=8192
             frame_bytes=12+4*len(cmds)
             assert 0x1000+12*len(vertices)<=8192 and frame_bytes*2+4<0x1000
         else:frame_bytes=12+16+16*len(vertices)
@@ -159,7 +189,7 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         if arrays:
             # Translate the original mesh into an interleaved F32x2/U8x4 array.
             # PPU does camera transform + int->float; GPU consumer only fetches it.
-            body += [d(14,12,8,0x1000),d(14,5,source,8),li(7,len(vertices)),x(7,9,0,467)]
+            body += [d(14,12,8,0x1000),d(14,5,source,8),li(7,vertex_count),x(7,9,0,467)]
             loop=len(body)
             body += [d(32,6,5,0),x(6,6,9,266),d(62,6,8,0x3000),d(50,0,8,0x3000),
                      0xfc00069c,d(52,0,12,0), # fcfid f0,f0; stfs x
@@ -229,5 +259,7 @@ if __name__=="__main__":
     p.add_argument("--pad-imports",action="store_true",help="read camera input via the sys_io pad report")
     p.add_argument("--queue",action="store_true",help="produce clear/draw via RAM PUT/GET and an explicit wrap jump")
     p.add_argument("--arrays",action="store_true",help="use main-memory F32x2 and U8x4 vertex arrays and batch draw")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports,args.queue,args.arrays))
-    if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))
+    p.add_argument("--indexed",action="store_true",help="load original unique vertices and U16 element list; issue indexed batch")
+    p.add_argument("--bad-index-window",action="store_true",help="negative fixture: truncated guest index buffer")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports,args.queue,args.arrays,args.indexed,args.bad_index_window))
+    if args.asset:args.asset.write_bytes(scene_asset(args.corrupt,args.indexed))

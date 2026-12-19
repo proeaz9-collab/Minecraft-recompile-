@@ -10,7 +10,7 @@ State is based on observed tests, not planned support. The target title is **not
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only six functions across two modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
-| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 non-indexed arrays; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
+| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 arrays with bounded U16/U32 indexing; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Original scene reads normal pad input via imported sys_io functions; legacy diagnostic guests can also read a snapshot or request an AVAudioEngine PCM beep | Guest-driven CellAudio, additional pad modes/functions and physical device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
@@ -183,3 +183,33 @@ geometry samples per frame, count 2→557 (one PID 4522). Future generic work
 includes indexed drawing, broader attribute/state formats, shader and texture
 support and real GCM initialization. No title input, title frame, physical
 device or general compatibility claim.
+
+24. Original indexed mesh using NV4097 index buffer offset, type/location and
+indexed batch methods. The separate resource really contains **137 distinct
+vertices and 207 U16 indices** (2,072 bytes). The PPU validates its header,
+counts, tail and every index before submission, transforms each unique vertex,
+and issues a 96-byte clear/bind/draw packet. The consumer expands guest
+indices in order using the mapped IO aperture; the fixed Metal backend still
+issues a normal triangle draw, **not a native Metal indexed draw**. Both the
+previous immediate and non-indexed profiles remain covered.
+
+Original local checks reconstruct all 207 rendered positions/colors from the
+separate asset, vary the camera and change an actual shared vertex. Independent
+U16 and U32 cases have a nonzero start, repeated/reordered indices and a change
+to index bytes alone. Invalid type/location, index alignment, a buffer cut off
+at the last entry, a high U32 index, and an attribute reference outside the
+aperture reject without advancing GET, counters or frame. The translated guest
+also rejects a corrupted disk index and faults cleanly on a deliberately
+truncated GPU index buffer. The exact simulator job must measure 207 index
+reads per real rendered guest frame. This is not a retail frame or device test.
+
+Limits: zero base-vertex, at most 240 drawn elements and indices 0–239;
+no primitive restart, strips, local video memory, programmable shaders or
+textures. General graphics and process/runtime work, and the separate
+authorized title-input prerequisite, remain open.
+
+[PUT/GET Actions proof](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50483485206)
+passed all five jobs on 4b7ea829. Downloaded iPhone Simulator artifact
+17308715270 matched all 12,274 geometry samples per frame; it reported 529
+queue drains, 264 explicit wraps, GET 68,876 and guest frame 2→529, PID 4812.
+These results are for that exact original immediate-mode queue build.

@@ -19,7 +19,7 @@ bind_sysfs="${HB_BIND_SYSFS:-0}"
 bind_homebrew="${HB_BIND_HOMEBREW:-0}"
 if [[ -z "${HB_ELF:-}" ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
-    python3 -B ios/make_scene_demo.py "$elf" --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
+    python3 -B ios/make_scene_demo.py "$elf" --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
