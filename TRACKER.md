@@ -906,3 +906,13 @@ stay unchanged if a call fails. The original compiled guest enumerates
 the mounted files and distinguishes a missing asset; Cell tests cover
 independent cursors, EOF, denied paths, bad output spans and closed
 handles. No host enumeration or unverified positioned-read ABI is added.
+
+65. **Local: load indexed resources from virtual mounted subdirectories.**
+Canonical mounted paths now imply directories. Stat and opendir agree on
+which directories exist; readdir emits each immediate child once, including
+typed subdirectories, without host filesystem access. Tests cover shared
+prefixes, file/directory conflicts, nonexistent directories, duplicate
+slashes, traversal spellings and refusal to traverse a plain file.
+The compiled resource loader scopes its listing to `/app_home/packs/ui`
+and reads the payload offset from a mounted index. Two distinct offsets,
+a short payload, an invalid index and a missing file are tested.

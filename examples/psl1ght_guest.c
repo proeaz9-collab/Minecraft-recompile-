@@ -29,7 +29,7 @@ static int named(const Dirent *entry,const char *name,unsigned len){
 
 static unsigned list_assets(void){
     int dir;
-    if(sysFsOpendir("/app_home/",&dir))return 0;
+    if(sysFsOpendir("/app_home/packs/ui/",&dir))return 0;
     unsigned seen=0;
     for(unsigned i=0;i<4;i++){
         Dirent entry;
@@ -49,23 +49,36 @@ static unsigned list_assets(void){
     return 0;
 }
 
+static int load_index(unsigned *offset){
+    int fd;
+    int status=sysFsOpen("/app_home/packs/ui/index.bin",0,&fd,(void *)0,0);
+    if(status)return status;
+    unsigned long n=0;
+    status=sysFsRead(fd,offset,4,&n);
+    const int closed=sysFsClose(fd);
+    return status ? status : closed ? closed : n==4 && *offset<=64 ? 0 : -1;
+}
+
 unsigned long _initialize(void) {
-    static const char path[]="/app_home/data.bin";
+    static const char path[]="/app_home/packs/ui/data.bin";
     FsStat by_path,by_fd;
+    if(sysFsStat("/app_home/packs/ui",&by_path) || by_path.mode!=040555)return 0xdecadu;
     const unsigned seen=list_assets();
     int status=sysFsStat(path,&by_path);
     if(seen!=(status ? 3u : 7u))return 0xdecafu;
     if(status)return (unsigned long)(long)status;
+    unsigned offset=0;
+    if(load_index(&offset))return ~0ul;
     int fd;
     status=sysFsOpen(path,0,&fd,(void *)0,0);
     if(status)return (unsigned long)(long)status;
     unsigned word=0;unsigned long n=0,pos=0,len=0;
     status=sysFsLseek(fd,0,2,&len);
-    if(!status)status=sysFsLseek(fd,5,0,&pos);
-    if(!status && pos==5)status=sysFsLseek(fd,-1,1,&pos);
+    if(!status)status=sysFsLseek(fd,(long)offset+1,0,&pos);
+    if(!status && pos==offset+1)status=sysFsLseek(fd,-1,1,&pos);
     if(!status)status=sysFsFstat(fd,&by_fd);
-    if(!status && pos==4 && by_path.size==len && by_fd.size==len &&
-       by_path.mode==0100444 && by_path.mode==by_fd.mode && len>=4)
+    if(!status && pos==offset && by_path.size==len && by_fd.size==len &&
+       by_path.mode==0100444 && by_path.mode==by_fd.mode)
         status=sysFsRead(fd,&word,4,&n);
     int closed=sysFsClose(fd);
     if(status)return (unsigned long)(long)status;

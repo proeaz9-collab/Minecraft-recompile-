@@ -4,8 +4,13 @@
 enum { CELL_FS_ASSETS=16, CELL_FS_FDS=8, CELL_FS_FILE_MAX=1048576 };
 typedef struct { const char *name; const uint8_t *bytes; size_t length; } CellAsset;
 typedef struct {
+    uint64_t offset;
+    unsigned asset; /* 1-based asset index or directory sentinel */
+    unsigned anchor, prefix; /* directory: mounted name index (0 for root), prefix bytes */
+} CellFsHandle;
+typedef struct {
     CellAsset assets[CELL_FS_ASSETS]; unsigned count;
-    struct { unsigned asset; uint64_t offset; } fd[CELL_FS_FDS]; /* 1-based asset index or directory sentinel */
+    CellFsHandle fd[CELL_FS_FDS];
 } CellFs;
 /* The host owns immutable name and bytes for the lifetime of this mount. */
 int cell_fs_mount(CellFs *fs,const char *name,const void *bytes,size_t length);

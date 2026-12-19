@@ -78,8 +78,11 @@ and [public guest error codes](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/
 
 ### Stock-numbered read-only asset calls
 
-A host may mount up to 16 immutable byte buffers, each at most 1 MiB, under
-exact, flat `/app_home/name` entries. Hosts must retain names and bytes.
+A host may mount up to 16 immutable byte buffers, each at most 1 MiB, at
+canonical paths under `/app_home/`. Hosts must retain names and bytes.
+Directories are inferred only from those paths; no empty subdirectory is
+created. Duplicate files, regular file/directory conflicts, empty path
+components and dot or dot-dot components are rejected at mount.
 The PPU dispatcher accepts an optional `CellFs *` as its context. Calls
 801/802/804/808/809/818 implement the read-only open/read/close/stat/fstat/seek signatures visible
 in the [PSL1GHT file wrappers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
@@ -101,13 +104,16 @@ read-only file with the mounted asset length, synthetic zero owner and
 timestamps, and a virtual 4096-byte preferred block size. It does not
 query host metadata or partly write a denied result. Unmounted names,
 alternate spellings and relative traversal are not resolved.
-Calls 805–807 enumerate the virtual `/app_home` root (with or without a
-trailing slash) from the explicitly mounted assets. Each open cursor walks
-the mount order and produces one 258-byte CellFsDirent (type, name length,
+Calls 805–807 enumerate `/app_home` and its inferred directories (with or
+without one trailing slash). Each open cursor walks the immediate children
+in mount order, without repeating a directory whose prefix appears in
+several mounts. It produces one 258-byte CellFsDirent (type, name length,
 NUL-terminated basename and zero padding), with a big-endian count of
 258 bytes or zero at EOF. Invalid or overlapping output buffers leave both
-outputs and the cursor unchanged. Stat describes this root as a read-only
-directory. Subdirectories, synthetic dot entries, writes, device mounts and
-resolution to host paths are not implemented. File open supports only flag
+outputs and the cursor unchanged. Stat and fstat describe these directories
+as read-only, using the same lookup rules as opendir. A trailing slash on
+a file or a path continuing through a file is not a directory. Synthetic
+dot entries, writes, device mounts and resolution to host paths are not
+implemented. File open supports only flag
 zero and no auxiliary arguments. Closing/resetting a
 session drops handles but preserves its host-provided mount definitions.
