@@ -6,8 +6,9 @@ as="${PPC_AS:-powerpc64-linux-gnu-as}"; ld="${PPC_LD:-powerpc64-linux-gnu-ld}"; 
 mode="${1:-rotates}"
 case "$mode" in
   rotates) gen=examples/make_word_rotate_reference.py; label='word rotate/mask/insert and one-field CR reads'; width=16 ;;
+  sra) gen=examples/make_sra_reference.py; label='arithmetic right shifts (result, full CR and XER)'; width=24 ;;
   clz) gen=examples/make_clz_reference.py; label='word/doubleword leading zeros (result, full CR and XER)'; width=24 ;;
-  *) echo "usage: $0 [rotates|clz]" >&2; exit 2 ;;
+  *) echo "usage: $0 [rotates|clz|sra]" >&2; exit 2 ;;
 esac
 n="$(python3 "$gen" "$d/suite.s")"
 "$as" -a64 -o "$d/g.o" "$d/suite.s"; "$ld" -static -e rotate_suite "$d/g.o" -o "$d/g.elf"
@@ -40,7 +41,7 @@ exit_ref: li 0,1
 .section .note.GNU-stack,"",@progbits
 ASM
 "$as" -a64 "$d/ref.s" -o "$d/ref.o"; "$ld" -static -e ref_entry "$d/ref.o" "$d/g.o" -o "$d/ref.elf"
-"$qemu" "$d/ref.elf" > "$d/cpu.bin"
+if [[ "$mode" == sra ]];then "$qemu" -cpu 970 "$d/ref.elf" > "$d/cpu.bin";else "$qemu" "$d/ref.elf" > "$d/cpu.bin";fi
 test "$(wc -c < "$d/cpu.bin")" -eq "$n"
 cmp "$d/cpu.bin" "$d/aot.bin"
 echo "$((n/width)) full cases match QEMU PowerPC64 for $label."

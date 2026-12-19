@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
     fpu) fixture=examples/fpu_guest.c; label="scalar floating-point" ;;
+    sra) fixture=examples/sra_guest.c; label="signed arithmetic shifts" ;;
     clz) fixture=examples/clz_guest.c; label="count leading zeros" ;;
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|atomics|rotword|clz" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|atomics|rotword|clz|sra" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -26,6 +27,9 @@ fi
 if [[ "${1:-}" == clz ]]; then
     grep -Eq '[[:space:]]cntlzw[.[:space:]]' "$d/guest.s"
     grep -Eq '[[:space:]]cntlzd[.[:space:]]' "$d/guest.s"
+fi
+if [[ "${1:-}" == sra ]]; then
+    for op in sraw srad srawi sradi; do grep -Eq "[[:space:]]$op[.[:space:]]" "$d/guest.s";done
 fi
 "$as" -a64 -o "$d/guest.o" "$d/guest.s"
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"

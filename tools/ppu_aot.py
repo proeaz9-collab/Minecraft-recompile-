@@ -319,6 +319,10 @@ def translate(pc,w):
             body=f'{a}=leading_zeros({t},{32 if xo==26 else 64});';dest=a
         elif xo in (954,922,986) and rb==0:
             body=f'{a}=sign_extend({t},{ {954:8,922:16,986:32}[xo] });';dest=a
+        elif xo in (792,794,824,826,827):
+            bits=32 if xo in (792,824) else 64
+            shift=f'(unsigned)({b}&{bits*2-1})' if xo in (792,794) else str(rb+(32 if xo==827 else 0))
+            body=f'{a}=algebraic_right(s,{t},{bits},{shift});';dest=a
         elif xo in (24,536,27,539):
             bits=64 if xo in (27,539) else 32
             val=t if bits==64 else f'(uint32_t){t}'
@@ -397,6 +401,17 @@ static inline void set_cr(PpuState *s,unsigned field,uint64_t a,uint64_t b,unsig
 ROTATE64 = """static inline uint64_t rotate64(uint64_t x,unsigned n){
  return (x<<n)|(x>>((64-n)&63));
 }"""
+ALGEBRAIC_RIGHT = """static inline uint64_t algebraic_right(PpuState *s,uint64_t value,unsigned bits,unsigned n){
+ uint64_t mask=bits==32?UINT32_MAX:UINT64_MAX;
+ uint64_t x=value&mask, sign=x&(UINT64_C(1)<<(bits-1)),result,ca=0;
+ if(n>=bits){result=sign?UINT64_MAX:0;ca=!!sign;}
+ else{
+  result=x>>n;
+  if(sign){result|=~(mask>>n);ca=(x&((UINT64_C(1)<<n)-1))!=0;}
+ }
+ s->xer=(s->xer&~UINT64_C(0x20000000))|(ca<<29);
+ return result;
+}"""
 LEADING_ZEROS = """static inline unsigned leading_zeros(uint64_t value,unsigned width){
  uint64_t bit=UINT64_C(1)<<(width-1);unsigned count=0;
  for(;bit && !(value&bit);bit>>=1)++count;
@@ -471,6 +486,7 @@ def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(
         out[0]=PROLOGUE.split('static inline')[0]
     if any('sign_extend(' in b for b in compiled.values()):out.insert(1,SIGN_EXTEND)
     if any('add_flags(' in b for b in compiled.values()):out.insert(1,ADD_FLAGS)
+    if any('algebraic_right(' in b for b in compiled.values()):out.insert(1,ALGEBRAIC_RIGHT)
     if any('leading_zeros(' in b for b in compiled.values()):out.insert(1,LEADING_ZEROS)
     if any('word_rotate(' in b for b in compiled.values()):out.insert(1,WORD_ROTATE)
     if any('rotate64(' in b for b in compiled.values()):out.insert(1,ROTATE64)

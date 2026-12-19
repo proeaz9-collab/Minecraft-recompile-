@@ -42,6 +42,16 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(self.run_guest(fixture([d(14,4,0,3),d(14,3,0,33),m(23,4,3,3,0,31),BLR])),
                          (0,6))
 
+    def test_signed_shift_edges_and_carry(self):
+        get_xer=xo(3,1,0,339)
+        base=[d(14,4,0,-8),d(14,5,0,32),xo(4,3,5,792)]
+        self.assertEqual(self.run_guest(fixture(base+[BLR])),(0,2**64-1))
+        self.assertEqual(self.run_guest(fixture(base+[get_xer,BLR])),(0,1<<29))
+        # Right shift -8 by three loses only zeros; clear old CA.
+        self.assertEqual(self.run_guest(fixture(base+[xo(4,3,3,824),get_xer,BLR])),(0,0))
+        # The immediate doubleword form stores its sixth count bit next to Rc.
+        self.assertEqual(self.run_guest(fixture([d(14,4,0,-1),xo(4,3,31,827,1),BLR])),(0,2**64-1))
+
     def test_count_leading_zeros_edge_cases(self):
         for op,width in ((26,32),(58,64)):
             self.assertEqual(self.run_guest(fixture([d(14,3,0,0),xo(3,3,0,op),BLR])),(0,width))
