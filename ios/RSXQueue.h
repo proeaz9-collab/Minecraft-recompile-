@@ -11,7 +11,7 @@ typedef struct { bool valid; uint32_t offset,pitch; } HBDisplaySlot;
 typedef struct { bool valid; uint8_t id; uint32_t argb[HB_SCAN_W*HB_SCAN_H]; } HBScanout;
 typedef struct {
     bool bound,gcm,local_mapped;
-    HBDisplaySlot slots[8]; unsigned active_id; uint64_t flips,surface_clears,surface_clear_pixels,surface_triangles,surface_fragments;
+    HBDisplaySlot slots[8]; unsigned active_id; uint64_t flips,surface_clears,surface_clear_pixels,surface_triangles,surface_fragments,texture_draws,texture_samples;
     uint32_t ctrl,base,size,io,get,mem_base,mem_io,mem_size;
     uint64_t drains,wraps,array_frames,vertices_fetched,indexed_frames,indices_fetched;
 } HBRSXQueue;

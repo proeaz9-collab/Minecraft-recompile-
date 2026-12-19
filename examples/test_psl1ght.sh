@@ -44,8 +44,8 @@ python3 -B "$root/tools/ppu_aot.py" scene.elf --entry-format opd32 --bind-homebr
 ./gcm_guest
 
 # A third ordinary ELF uses precisely the same upstream stubs to scan out
-# CPU-written initial pixels and two local queued RSX operations. No game
-# assets, private presentation or JIT. Optional HB_SCANOUT_PPM dumps frame 4.
+# CPU-written initial pixels and local queued RSX operations. No game
+# assets, private presentation or JIT. Optional HB_SCANOUT_PPM dumps the last frame.
 "${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
     -fno-stack-protector -fno-pic -S "$root/examples/psl1ght_scanout_guest.c" -o scanout.s
 "$as" -a64 scanout.s -o scanout.o

@@ -26,6 +26,28 @@ static int flush(Context *c,Control *ctl,volatile u32 *p){
     ctl->put=put;
     return gcmGetControlRegister()!=ctl || ctl->get!=put;
 }
+static void vertex(volatile u32 *v,u32 x,u32 y,u32 u,u32 t){
+    v[0]=x;v[1]=y;v[2]=0xffffffff;v[3]=u;v[4]=t;
+}
+static volatile u32 *textured(Context *c,u32 out,u32 img,u32 v){
+    volatile u32 *p=target(c,out,2,2,8,4);
+    *p++=0x81a00;*p++=img;*p++=0x1a52a;
+    *p++=0x41a10;*p++=0xaae4;                    /* identity ARGB remap */
+    *p++=0x41a18;*p++=0x00040004;
+    *p++=0x41840;*p++=0x00100040;                /* depth 1, pitch 64 */
+    *p++=0x41a08;*p++=0x30303;                   /* clamp to edge */
+    *p++=0x41a0c;*p++=0x80000000;
+    *p++=0x41a14;*p++=0x01012000;                /* nearest, nearest */
+    *p++=0x41740;*p++=0x1422;*p++=0x41680;*p++=0x80000000u|v;
+    *p++=0x4174c;*p++=0x1444;*p++=0x4168c;*p++=0x80000000u|(v+8);
+    *p++=0x41760;*p++=0x1422;*p++=0x416a0;*p++=0x80000000u|(v+12); /* attr8 F32x2 UV */
+    *p++=0x41808;*p++=5;*p++=0x41814;*p++=0x05000000;
+    *p++=0x41808;*p++=0;
+    return p;
+}
+static u32 texel(u32 x,u32 y){
+    return 0xff000000u|((0x30+0x30*x)<<16)|((0x30+0x30*y)<<8)|(0x10+7*(x+2*y));
+}
 unsigned long _initialize(void){
     u32 ctx,cfg[6],oa,ob;unsigned char active=255;
     if(gcmInitBodyEx(&ctx,32768,sizeof io,io) || gcmGetConfiguration(cfg) || cfg[2]<8192 || cfg[3]!=sizeof io)return 1;
@@ -70,5 +92,21 @@ unsigned long _initialize(void){
     if(flush(c,ctl,p) || b[3*32+5]!=0xfff08030 || b[6*32+7]!=0xff68d270 ||
        b[3*32+4]!=0xffb656db || b[3*32+16]!=0xffff00ff)return 12;
     if(gcmSetFlip((void*)(unsigned long)ctx,5) || gcmGetCurrentDisplayBufferId(&active) || active!=5)return 13;
+    /* Identical draws; the PPU changes one source texel between drains. */
+    volatile u32 *image=io+0xa0000/4,*uv=io+0xb0000/4;
+    for(u32 y=0;y<4;y++)for(u32 x=0;x<4;x++){image[16*y+x]=texel(x,y);image[16*y+x+4]=0xffee00ee;}
+    const u32 left=0x40000000,right=0x41200000,top=0x40000000,bottom=0x40c00000,one=0x3f800000;
+    vertex(uv,left,top,one,0);vertex(uv+5,right,top,0,0);vertex(uv+10,left,bottom,one,one);
+    vertex(uv+15,right,bottom,0,one);vertex(uv+20,right,top,0,0);vertex(uv+25,left,bottom,one,one);
+    u32 to,vo;if(gcmAddressToOffset((const void*)image,&to)||gcmAddressToOffset((const void*)uv,&vo))return 14;
+    if(flush(c,ctl,textured(c,ob,to,vo)) ||
+       b[2*32+2]!=texel(3,0) || b[2*32+9]!=texel(0,0) ||
+       b[3*32+4]!=texel(2,1) || b[5*32+9]!=texel(0,3) ||
+       b[6*32+7]!=0xff68d270 || b[3*32+16]!=0xffff00ff)return 15;
+    if(gcmSetFlip((void*)(unsigned long)ctx,5) || gcmGetCurrentDisplayBufferId(&active) || active!=5)return 16;
+    image[1*16+2]=0xffeb1750;
+    if(flush(c,ctl,textured(c,ob,to,vo)) || b[3*32+4]!=0xffeb1750 ||
+       b[3*32+5]!=0xffeb1750 || b[3*32+6]!=texel(1,1))return 17;
+    if(gcmSetFlip((void*)(unsigned long)ctx,5) || gcmGetCurrentDisplayBufferId(&active) || active!=5)return 18;
     return 42;
 }

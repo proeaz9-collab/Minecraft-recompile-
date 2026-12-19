@@ -206,3 +206,10 @@ committed. A later public GCM flip reads those bytes. This Linux-tested
 path is software writeback, distinct from drawing the older scene directly
 with Metal. Follow the exact commit's evidence; images from previously
 hosted runs do not establish that this new path ran in Simulator.
+
+The local TEX0 profile adds a single nearest-sampled, linear texture with
+F32x2 UV. The CPU raster uses the guest's current texture bytes and writes
+guest VRAM before public flip; there is no RSX shader execution. The
+original PSL1GHT-linked probe presents six frames and changes only one
+source texel between its last two flips. Earlier hosted screenshots do not
+establish this new path ran on iOS.

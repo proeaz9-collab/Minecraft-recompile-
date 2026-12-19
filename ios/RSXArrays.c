@@ -12,27 +12,29 @@ static bool address(const Array *a,uint32_t index,uint32_t base,uint32_t io,uint
     *out=(uint64_t)base+delta; return true;
 }
 static float f32(uint64_t bits){uint32_t v=(uint32_t)bits;float f;memcpy(&f,&v,4);return f;}
-bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_t io,uint32_t size,HBScene *out,unsigned *index_reads){
+static bool decode(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_t io,uint32_t size,
+                   HBScene *out,unsigned *index_reads,HBTextureUV *uv){
+    HBTextureUV pending_uv[HB_SCENE_MAX_VERTICES];
     if(!p || !s || !out || !index_reads || !len || len%4 || len>HB_RSX_DRAW_MAX)return false;
-    HBScene next={0};Array pos={0},col={0},idx={0};unsigned phase=0,reads=0;
+    HBScene next={0};Array pos={0},col={0},idx={0},tex={0};unsigned phase=0,reads=0;
     while(len){
         uint32_t h=load32(p);p+=4;len-=4;
         unsigned count=(h>>18)&0x7ff,method=h&0x1ffc;
         if(phase==2 || !count || count>len/4 || (h&~UINT32_C(0x5ffc1ffc)))return false;
         for(unsigned i=0;i<count;i++,p+=4,len-=4){
             uint32_t v=load32(p);
-            if(!phase && (method==0x1680 || method==0x168c)){
-                Array *a=method==0x1680 ? &pos : &col;
+            if(!phase && (method==0x1680 || method==0x168c || (uv && method==0x16a0))){
+                Array *a=method==0x1680 ? &pos : method==0x168c ? &col : &tex;
                 if((v&UINT32_C(0xf0000000))!=UINT32_C(0x80000000))return false;
                 a->offset=v&UINT32_C(0x0fffffff);a->have_offset=true;
-                if(a==&pos && (a->offset&3))return false;
-            }else if(!phase && (method==0x1740 || method==0x174c)){
-                Array *a=method==0x1740 ? &pos : &col;
+                if(a!=&col && (a->offset&3))return false;
+            }else if(!phase && (method==0x1740 || method==0x174c || (uv && method==0x1760))){
+                Array *a=method==0x1740 ? &pos : method==0x174c ? &col : &tex;
                 unsigned format=v&255;
-                if(v>>16 || (a==&pos ? (format!=0x22 && format!=0x32) : format!=0x44))return false;
+                if(v>>16 || (a==&col ? format!=0x44 : (format!=0x22 && !(a==&pos && format==0x32))))return false;
                 a->bytes=a==&col ? 4 : (format==0x32 ? 12 : 8);
                 a->stride=(v>>8)&255;a->have_format=true;
-                if(a->stride<a->bytes || (a==&pos && a->stride%4))return false;
+                if(a->stride<a->bytes || (a!=&col && a->stride%4))return false;
             }else if(!phase && method==0x0a6c){
                 if(v!=0x0201)return false; /* only LESS */
             }else if(!phase && (method==0x0a70 || method==0x0a74)){
@@ -48,7 +50,8 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
             }else if(!phase && method==0x1714 && v==0){
                 /* Synchronous reader: accepted vertex-cache invalidate is a no-op. */
             }else if(method==0x1808){
-                if(!phase && v==5 && pos.have_format && pos.have_offset && col.have_format && col.have_offset)phase=1;
+                if(!phase && v==5 && pos.have_format && pos.have_offset && col.have_format && col.have_offset &&
+                   (!uv || (tex.have_format && tex.have_offset)))phase=1;
                 else if(phase==1 && !v && next.count && !(next.count%3))phase=2;
                 else return false;
             }else if(phase==1 && (method==0x1814 || method==0x1824)){
@@ -70,6 +73,16 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
                        ppu_read(s,rgba,4,&bc)!=PPU_OK)return false;
                     float x=f32(bx),y=f32(by),z=f32(bz);
                     if(!(x>=0 && x<=HB_WIDTH && y>=0 && y<=HB_HEIGHT && z>=0 && z<=1) || (bc&255)!=255)return false;
+                    if(uv){
+                        uint64_t st,bu,bv;
+                        if(!address(&tex,vertex,base,io,size,8,&st) ||
+                           ppu_read(s,st,4,&bu)!=PPU_OK || ppu_read(s,st+4,4,&bv)!=PPU_OK)return false;
+                        float u=f32(bu)*256.f,vcoord=f32(bv)*256.f;
+                        if(!(u>=0 && u<=256 && vcoord>=0 && vcoord<=256))return false;
+                        uint16_t iu=(uint16_t)u,iv=(uint16_t)vcoord;
+                        if(u!=iu || vcoord!=iv || bc!=UINT32_MAX)return false; /* exact Q8 UV and white tint */
+                        pending_uv[next.count]=(HBTextureUV){iu,iv};
+                    }
                     next.v[next.count++]=(HBSceneVertex){x,y,z,(uint32_t)(bc>>8)|((uint32_t)bc<<24)};
                 }
             }else return false;
@@ -77,5 +90,13 @@ bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_
         }
     }
     if(phase!=2)return false;
+    if(uv)memcpy(uv,pending_uv,next.count*sizeof *uv);
     *out=next;*index_reads=reads;return true;
+}
+bool hb_rsx_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_t io,uint32_t size,HBScene *out,unsigned *index_reads){
+    return decode(p,len,s,base,io,size,out,index_reads,NULL);
+}
+bool hb_rsx_textured_arrays(const uint8_t *p,size_t len,PpuState *s,uint32_t base,uint32_t io,uint32_t size,
+                            HBScene *out,unsigned *index_reads,HBTextureUV uv[HB_SCENE_MAX_VERTICES]){
+    return uv && decode(p,len,s,base,io,size,out,index_reads,uv);
 }

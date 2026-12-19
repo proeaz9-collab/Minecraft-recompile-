@@ -1,6 +1,7 @@
 #include "RSXQueue.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 enum { IO=0x100000, N=0x100000, OUT=0x12000, READONLY=0x13000 };
 #define BAD UINT64_C(0xffffffff80210003)
 #define ALIGN UINT64_C(0xffffffff80210004)
@@ -121,6 +122,89 @@ static void geometry_tests(PpuState *s,HBRSXQueue *q){
     /* Exactly one half-open owner even when both triangles share the full
      * diagonal: total 16 passed fragments, no seam or double-count. */
 }
+enum { TX_PITCH=128,TX_OFFSET=N-TX_PITCH-64,TX_VERT=0x84000 };
+static uint32_t texel(unsigned x,unsigned y){return 0xff000000u|((0x23+9*x)<<16)|((0x24+15*y)<<8)|(0x33+2*x+3*y);}
+static void texture_tests(PpuState *s,HBRSXQueue *q){
+    for(unsigned row=0;row<2;row++){
+        for(unsigned x=0;x<16;x++)wr(s,IO+TX_OFFSET+TX_PITCH*row+4*x,texel(x,row));
+        if(!row)for(unsigned x=16;x<32;x++)wr(s,IO+TX_OFFSET+4*x,0x0055ff00); /* ignored padding */
+    }
+    const uint32_t v[4][5]={
+        {0x40800000,0x40400000,UINT32_MAX,0x3e800000,0},
+        {0x41000000,0x40400000,UINT32_MAX,0x3f400000,0},
+        {0x40800000,0x40e00000,UINT32_MAX,0x3e800000,0x3f800000},
+        {0x41000000,0x40e00000,UINT32_MAX,0x3f400000,0x3f800000}
+    };
+    const unsigned indices[]={1,2,0,2,3,1};
+    for(unsigned i=0;i<4;i++)for(unsigned j=0;j<5;j++)wr(s,IO+TX_VERT+20*i+4*j,v[i][j]);
+    for(unsigned i=0;i<6;i++)assert(ppu_write(s,IO+INDX+2*i,2,indices[i])==PPU_OK);
+    const uint32_t methods[]={
+        0x81a00,TX_OFFSET,0x1a52a,0x41a18,0x00030002,0x41840,0x00100080,
+        0x41a08,0x30303,0x41a0c,0x80000000,0x41a10,0xaae4,0x41a14,0x01012000
+    };
+    const uint32_t draw[]={
+        0x41740,0x1422,0x41680,0x80000000|TX_VERT,0x4174c,0x1444,0x4168c,0x80000008|TX_VERT,
+        0x41760,0x1422,0x416a0,0x8000000c|TX_VERT,0x8181c,INDX,0x11,0x41808,5,0x41824,0x05000000,0x41808,0
+    };
+    enum { prefix=14,cm=sizeof methods/4,cl=HW_CLEAR_WORDS-prefix,tc=prefix+cm+cl,words=tc+sizeof draw/4 };
+    uint32_t cmd[words];
+    const uint32_t begin=q->get;
+    const uint64_t prior=q->surface_clears,triangles=q->surface_triangles,fragments=q->surface_fragments;
+    const uint64_t drains=q->drains,clear_pixels=q->surface_clear_pixels;
+    for(unsigned mode=0;mode<19;mode++){
+        seed_vram(s);
+        memcpy(cmd,clear_words,prefix*4);memcpy(cmd+prefix,methods,sizeof methods);
+        memcpy(cmd+prefix+cm,clear_words+prefix,cl*4);memcpy(cmd+tc,draw,sizeof draw);
+        unsigned n=words;bool good=mode>=16;
+        switch(mode){
+        case 0:cmd[prefix+1]=TX_OFFSET+1;break;
+        case 1:cmd[prefix+1]=N-64;break;
+        case 2:cmd[prefix+2]=0x2a52a;break;
+        case 3:cmd[prefix+4]=0x00110002;break;
+        case 4:cmd[prefix+6]=0x00120080;break;
+        case 5:cmd[prefix+8]=0x10101;break;
+        case 6:cmd[prefix+12]=0xaaaa;break;
+        case 7:cmd[prefix+14]=0x02022000;break;
+        case 8:memmove(cmd+prefix+7,cmd+prefix+9,(words-prefix-9)*4);n-=2;break;
+        case 9:cmd[tc+11]=0x80000000|N;break;
+        case 10:wr(s,IO+TX_VERT+60+12,0x7fc00000);break;
+        case 11:wr(s,IO+TX_VERT+60+12,0x3f400001);break;
+        case 12:wr(s,IO+TX_VERT+60+12,0x3f800001);break;
+        case 13:wr(s,IO+TX_VERT+60+8,0xeeeeeeff);break;
+        case 14:wr(s,IO+TX_OFFSET+TX_PITCH+8,0x64112233);break;
+        case 15:cmd[tc+11]=0x80000001|TX_VERT;break;
+        case 17:cmd[prefix+4]=0x00100002;break;
+        case 18:cmd[prefix+4]=0x00100002;
+            for(unsigned i=0;i<4;i++){wr(s,IO+TX_VERT+20*i+12,0x3f800000);wr(s,IO+TX_VERT+20*i+16,0x3f800000);}
+            break;
+        }
+        publish(s,q,cmd,n);HBQueueFrame f={.has_clear=true,.argb=TAG};
+        assert(hb_rsx_queue_drain(q,s,&f)==good);
+        unsigned frames=good?mode-15:0;
+        assert(q->get==begin+words*4*frames && rd(s,q->ctrl+4)==q->get && q->drains==drains+frames);
+        assert(q->surface_clears==prior+frames && q->surface_clear_pixels==clear_pixels+50*frames &&
+               q->surface_triangles==triangles+2*frames && q->surface_fragments==fragments+16*frames &&
+               q->texture_draws==frames && q->texture_samples==16*frames);
+        assert(good ? !f.has_clear && !f.has_scene : f.has_clear && f.argb==TAG);
+        for(uint32_t a=0;a<HB_LOCAL_BYTES;a+=4){
+            uint32_t want=seedword(a);
+            if(good && a>=0x800){
+                unsigned y=(a-0x800)/128,x=((a-0x800)%128)/4;
+                if(x>=3 && x<13 && y>=2 && y<7)want=0xffae3906;
+                /* Analytic oracle: four columns of sample centers. */
+                if(x>=4 && x<8 && y>=3 && y<7){
+                    if(mode==18)want=texel(15,1);
+                    else if(mode==17)want=texel(5+2*(x-4),(y-3)/2);
+                    else want=texel(x==4?0:x==7?2:1,(y-3)/2);
+                }
+            }
+            assert(rd(s,HB_LOCAL_BASE+a)==want);
+        }
+        for(unsigned k=2;k<4;k++)wr(s,IO+TX_VERT+60+4*k,v[3][k]);
+        wr(s,IO+TX_OFFSET+TX_PITCH+8,texel(2,1));
+    }
+    puts("Local texture: 16 atomic texture/UV rejections, indexed 3x2 sampling, exact-end 16x2 sampling and clamp-at-one passed.");
+}
 int main(void){
     PpuState s={0},other={0};HBRSXQueue q={0},fresh={0};
     seed(&s);seed(&other);unsigned original=s.count;
@@ -186,7 +270,7 @@ int main(void){
     assert(img.valid && img.id==2 && img.argb[16*9-1]==TAG && q.flips==1);
     assert(!display(&q,&s,&img,HB_GCM_ACTIVE,OUT+8,0,0,0,0,PPU_OK) && rd(&s,OUT+8)==0x02000000);
     assert(display(&q,&s,&img,HB_GCM_ACTIVE,READONLY,0,0,0,0,PPU_OK)==BAD);
-    clear_tests(&s,&q);geometry_tests(&s,&q);
+    clear_tests(&s,&q);geometry_tests(&s,&q);texture_tests(&s,&q);
     ppu_drop(&other);ppu_drop(&s);
     puts("GCM bootstrap: context/control layout, aperture endpoints, invalid sizes, alias/collision rollback and independent sessions passed.");
     puts("Local target: 12 clear/7 draw rollback cases, 18 VRAM endpoint clears, indexed coverage and pitch passed.");

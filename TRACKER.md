@@ -341,3 +341,27 @@ not a retail title. These new writes were **not** published or run on iOS.
 [Hosted scanout CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50486033664)
 is for earlier revision 567a1676 only: five jobs passed, and its two
 CPU-written homebrew snapshots matched all 576 screenshot samples each.
+
+30. **Local-only: TEX0 and UV affect actual guest scanout pixels.** The
+same original C guest with pinned upstream CRT and stubs writes a pitched
+4×4 texture into guest main RAM and submits bounded slot-0 NV4097 texture
+setup and F32x2 UVs (attribute 8). Two opposite-winding triangles use
+mirrored affine U and an independent V gradient. A bounded software sampler
+writes the pitched local color0 surface before the PPU verifies the new
+pixels and calls a public flip. Between its last two flips the guest changes
+exactly one source texel; only its two corresponding target pixels change.
+All 864 visible texels across six flips and final guest return 42 are checked
+independently by `bash examples/test_psl1ght.sh`. Set `HB_SCANOUT_PPM` to an
+output path to dump the last frame.
+
+`bash ios/test-scene.sh` separately checks indexed UV, a 3×2 texture, a
+16×2 texture ending at the final byte of main IO, the exact U=V=1 endpoint,
+and rollback for 16 malformed texture/UV submissions, including a staged
+clear. It checks all 64 KiB of local memory in each case.
+
+Only slot 0, one opaque linear A8R8G8B8 level in main RAM (1–16 texels per
+dimension), identity channel order, nearest sampling, normalized Q8 UV and
+white tint are supported. No shaders, swizzled/compressed formats, mipmaps,
+perspective interpolation, blending, hardware raster, physical iPhone or
+retail-game verification. This change was not published or run in Simulator.
+[Public SDK method setup](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/librsx/commands_impl.h#L993-L1090).
