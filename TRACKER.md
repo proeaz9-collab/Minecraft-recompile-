@@ -10,7 +10,7 @@ State is based on observed tests, not planned support. The target title is **not
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only six functions across two modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
-| RSX to Metal | Validated guest clear packets, private diagnostic triangles and a bounded stock-method immediate triangle subset; guest transforms camera positions before real Metal rendering via precompiled shaders | Stock RSX FIFO/MMIO, game shaders, textures, GPU synchronization |
+| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and a guest RAM PUT/GET queue; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Original scene reads normal pad input via imported sys_io functions; legacy diagnostic guests can also read a snapshot or request an AVAudioEngine PCM beep | Guest-driven CellAudio, additional pad modes/functions and physical device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
@@ -138,3 +138,28 @@ geometry points per frame; its guest frame count advanced 2→698, PID 5160.
 This is original homebrew, not verified physical hardware or retail code.
 General GPU transport/vertex arrays, broader module coverage and the separate
 authorized title-input prerequisite remain open.
+
+22. Guest-owned RSX PUT/GET prototype. Cell Valley registers one bounded guest
+RAM ring, then builds clear + draw packets in it and publishes PUT using an
+ordinary PPU store. It checks the previous consumer GET before reusing space
+and inserts an explicit old jump when wrapping. No per-frame address/length
+draw or clear calls. The synchronous consumer recognizes NOP, one validated
+jump back to this ring's IO base, the existing color clear and one immediate
+triangle draw per drain. It acknowledges GET and publishes the frame only
+after the entire transaction validates. The iOS proof now records successful
+consumer drains, wraps and GET next to its guest-frame sequence; inspect the
+exact revision's CI for the result.
+
+Independent tests cover 3 produced frames and a wrap, a malformed guest
+END after a valid clear, partial packets, misaligned/outside PUT, altered GET,
+overlapping/truncated/read-only bindings, repeated/foreign jumps, no-op
+work and both sides of the 1,024-word cap. Physical MMIO, libgcm initialization,
+DMA address translation beyond this one window, async execution, call/return,
+persistent draw state, vertex arrays and arbitrary shaders remain unsupported.
+See `bash ios/test-scene.sh`. A practical next general rendering step is a
+bounded guest-memory array draw with documented formats, instead of only
+immediate coordinates. No change to the missing authorized title input.
+
+[Two-module pad Actions](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50482831700)
+passed all five jobs. Downloaded exact-commit Cell Valley artifact verified all
+12,274 sampled geometry pixels per frame; guest frame 2→688 in one PID 4455.

@@ -8,6 +8,7 @@ typedef struct {
     uint32_t input;
     CellFs *files;
     HbPadService *pad;
+    HBRSXQueue *queue;
     HBGuestEffects pending;
 } HBTick;
 
@@ -30,7 +31,18 @@ static int bridge_dispatch(PpuState *s, void *context) {
                                .left_x=(uint8_t)tick->input,.left_y=(uint8_t)(tick->input>>8)};
             return hb_ppu_pad_call(s,tick->pad,&input);
         }
-        case HB_SC_PRESENT: return PPU_YIELD;
+        case HB_SC_QUEUE_BIND:
+            if(!hb_rsx_queue_bind(tick->queue,s,s->r[3],s->r[4],s->r[5],s->r[6]))return PPU_SYSCALL;
+            s->r[3]=0; return PPU_OK;
+        case HB_SC_PRESENT:
+            if(tick->queue->bound){
+                HBQueueFrame frame;
+                if(tick->pending.has_scene || tick->pending.has_clear ||
+                   !hb_rsx_queue_drain(tick->queue,s,&frame))return PPU_SYSCALL;
+                tick->pending.has_scene=frame.has_scene;tick->pending.scene=frame.scene;
+                tick->pending.has_clear=frame.has_clear;tick->pending.argb=frame.argb;
+            }
+            return PPU_YIELD;
         case HB_SC_INPUT:
             s->r[3]=tick->input;
             return PPU_OK;
@@ -89,17 +101,17 @@ int hb_machine_frame(HBGuestMachine *m,uint64_t budget,uint32_t input,uint64_t *
         int opened=ppu_session_open(&m->guest);
         if(opened) { m->failure=opened; return opened; }
     }
-    HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files,.pad=&m->pad};
+    HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files,.pad=&m->pad,.queue=&m->queue};
     uint64_t value;
     int rc=ppu_session_step(&m->guest,budget,&value,bridge_dispatch,&tick);
-    if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; }
+    if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->queue=(HBRSXQueue){0}; }
     if(rc!=PPU_OK && rc!=PPU_YIELD) { m->failure=rc; return rc; }
     if(result) *result=value;
     if(effects) *effects=tick.pending;
     return PPU_OK;
 }
 void hb_machine_reset(HBGuestMachine *m) {
-    if(m) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->failure=0; }
+    if(m) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->queue=(HBRSXQueue){0}; m->failure=0; }
 }
 int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects) {
     HBGuestMachine machine={0};

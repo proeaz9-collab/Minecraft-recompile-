@@ -1,7 +1,7 @@
 #include "GuestBridge.h"
 #include "RSXScene.h"
 #include <assert.h>
-#ifdef EXPECT_ASSETS
+#if defined(EXPECT_ASSETS) || defined(EXPECT_QUEUE_FAULT)
 #include <stdio.h>
 int main(int argc,char **argv) {
 #else
@@ -9,7 +9,19 @@ int main(void) {
 #endif
     HBGuestEffects first={0};
     uint64_t result=1234;
-#ifdef EXPECT_SCENE_FAULT
+#ifdef EXPECT_QUEUE_FAULT
+    assert(argc==2);
+    FILE *fp=fopen(argv[1],"rb");assert(fp);
+    uint8_t buf[8192];size_t n=fread(buf,1,sizeof buf,fp);assert(n>64 && feof(fp) && !fclose(fp));
+    HBGuestMachine m={0};assert(cell_fs_mount(&m.files,"/app_home/cell-valley.mesh",buf,n));
+    /* Guest publishes a real clear + draw followed by a malformed END.
+     * No part of the attempted frame is visible across either host call. */
+    first.argb=123;first.scene.count=45;
+    assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_SYSCALL);
+    assert(result==1234 && first.argb==123 && first.scene.count==45 && !first.has_clear && !first.has_scene);
+    assert(hb_machine_frame(&m,10000,0,&result,&first)==PPU_SYSCALL);
+    hb_machine_reset(&m);
+#elif defined(EXPECT_SCENE_FAULT)
     assert(hb_guest_tick(10000,0,&result,&first)==PPU_SYSCALL);
     assert(result==1234 && !first.has_clear && !first.has_scene);
 #elif defined(EXPECT_ASSETS)
@@ -35,6 +47,11 @@ int main(void) {
         assert(right.scene.v[i].x==first.scene.v[i].x+15);
         assert(held.scene.v[i].x==right.scene.v[i].x);
     }
+    uint64_t put=0,get=0;
+    assert(m.queue.bound && m.queue.drains==3 && m.queue.wraps==1);
+    assert(ppu_read(&m.guest.cpu,m.queue.ctrl,4,&put)==PPU_OK);
+    assert(ppu_read(&m.guest.cpu,m.queue.ctrl+4,4,&get)==PPU_OK && get==put && get==m.queue.get);
+    assert(get>m.queue.io && get<m.queue.io+m.queue.size && first.has_clear && first.argb==0xff1c3352);
     uint32_t original=first.scene.v[0].argb;
     assert(original==0xfff9cd83);
     hb_machine_reset(&m); m=(HBGuestMachine){0};

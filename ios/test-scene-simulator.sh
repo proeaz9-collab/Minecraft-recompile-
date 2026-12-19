@@ -48,6 +48,7 @@ python3 - "$out/guest-frame-sequence.json" "$pid" <<'CHECK'
 import json,sys
 with open(sys.argv[1]) as f: p=json.load(f)
 assert p["app_pid"]==int(sys.argv[2]) and 0<p["left_guest_frame"]<p["right_guest_frame"], p
-print("Same-process guest counters:",p)
+assert p["queue_drains"]==p["right_guest_frame"] and p["queue_wraps"]>0 and p["queue_get"]>0x10000,p
+print("Same-process guest counters and queue consumer evidence:",p)
 CHECK
 printf '%s\n' 'Verified two Metal camera frames and advancing guest heap counter in one iPhone Simulator process.' > "$out/render-result.txt"

@@ -76,13 +76,14 @@ def scene_asset(corrupt=False):
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False,queue=False):
     vertices=mesh()
     packet=scene_asset(corrupt)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
     sc=0x44000002
     if imports and not external:raise ValueError('import demo needs its separate asset')
     if pad and not imports:raise ValueError('pad demo needs module imports')
+    if queue and not (fifo and external and streaming):raise ValueError("queue profile needs FIFO + streaming + external mesh")
     table=None
     body=[
         # Allocate a 64 KiB guest page using the stock sys_memory_allocate ABI.
@@ -117,6 +118,13 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
                  d(32,3,1,72),*call(804),*check]
         source=14
     if pad:body += [li(3,1),*call('init'),*check]
+    if queue:
+        # Fixed setup only: register our guest RAM ring and a control record.
+        # IO base 0x10000 is not the PPU effective address in r8.
+        frame_bytes=12+16+16*len(vertices)
+        assert frame_bytes*2+4<8192
+        body += [d(14,26,8,0x5000),d(14,3,26,0),d(14,4,8,0),li(5,8192),d(15,6,0,1),
+                 li(11,0x4847),sc,d(11,0,3,0),0x4c820020,d(15,28,0,1),d(14,27,28,0)]
     frame_pc=len(body)
     if pad:
         # The report stays in guest memory across frames. len==0 leaves the
@@ -128,8 +136,20 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         def method(reg,offset):return [d(15,reg,0,4),d(24,reg,reg,offset)] # (count=1)<<18 | offset
         # Build actual method headers and packed arguments in writable guest
         # memory, using asset geometry (not a pre-recorded GPU trace).
+        dest=8
+        if queue:
+            # Require consumer GET == our previous PUT. On the third
+            # frame the producer places an explicit RSX old jump at the
+            # current GET before recycling the first half of guest RAM.
+            body += [d(32,3,26,4),x(0,3,27,0),0x4c820020,x(25,28,27,40),
+                     d(11,0,25,frame_bytes*2),0x40820010,
+                     d(15,24,0,0x2001),d(36,24,8,frame_bytes*2),li(25,0),
+                     x(24,8,25,266)]
+            for k in (0,4,8):body += [d(32,6,10,clear_off+k),d(36,6,24,k)]
+            body += [d(14,24,24,12)]
+            dest=24
         body += [*method(15,0x1808),*method(16,0x194c),*method(17,0x1900),
-                 d(36,15,8,0),li(6,5),d(36,6,8,4),d(14,12,8,8),d(14,5,source,8),
+                 d(36,15,dest,0),li(6,5),d(36,6,dest,4),d(14,12,dest,8),d(14,5,source,8),
                  li(7,len(vertices)),x(7,9,0,467)]
         loop=len(body)
         body += [d(36,16,12,0),d(32,6,5,8),d(36,6,12,4),
@@ -150,7 +170,11 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         d(32,6,12,0),x(6,6,9,266),d(36,6,12,0),d(14,12,12,12),0x4200fff0,
         ]
         draw_size,submit=len(packet),0x4844
-    body += [d(14,3,10,clear_off),li(4,len(clear)),li(11,0x4841),sc,
+    if queue:
+        # Producer publishes the new IO offset with an ordinary stw. It
+        # never passes the host an address/length of a completed draw.
+        body += [x(27,28,25,266),d(14,27,27,frame_bytes),0x7c0004ac,d(36,27,26,0)]
+    else:body += [d(14,3,10,clear_off),li(4,len(clear)),li(11,0x4841),sc,
              d(14,3,8,0),li(4,draw_size),li(11,submit),sc]
     if streaming:
         # Sequence number lives in the allocated page, outside the draw packet.
@@ -181,5 +205,6 @@ if __name__=="__main__":
     p.add_argument("--opd32",action="store_true",help="use a compact PPU-style entry descriptor")
     p.add_argument("--imports",action="store_true",help="use ordinary sys_fs import slots instead of direct fs syscalls")
     p.add_argument("--pad-imports",action="store_true",help="read camera input via the sys_io pad report")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports))
+    p.add_argument("--queue",action="store_true",help="produce clear/draw via RAM PUT/GET and an explicit wrap jump")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports,args.queue))
     if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))

@@ -239,7 +239,8 @@
     if (verifyPan) {
         _sceneMarker=nil;
         NSDictionary *proof=@{@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
-                              @"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
+                              @"queue_drains":@(_machine.queue.drains),@"queue_wraps":@(_machine.queue.wraps),
+                              @"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
         NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
         [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-proof.json"] atomically:YES];
     }

@@ -155,6 +155,7 @@ read-only asset backend. Earlier explicit-syscall fixtures are still tested.
 The packaged Cell Valley scene uses the two-module binder: stock sys_fs import
 slots for its mesh, sys_io pad import slots for its camera. The normal
 big-endian report is in guest memory; the Metal bridge does not apply a camera
-shift of its own. The host still supplies one virtual controller and private
-FIFO submission/present. Set `HB_BIND_HOMEBREW=1` for custom authored ELFs
+shift of its own. The host supplies one virtual controller, project-local queue setup and
+a cooperative present boundary. The packaged guest publishes clear and draw
+methods by writing a guest-memory PUT register; the host writes GET back. Set `HB_BIND_HOMEBREW=1` for custom authored ELFs
 that require this narrow combined profile.

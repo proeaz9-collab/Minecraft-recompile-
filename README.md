@@ -191,3 +191,22 @@ the full register and condition register in 144 independent assembled cases
 against QEMU. `bash examples/test_ppu_reference.sh rotword` compiles original
 C and compares its translated output with independent
 PowerPC execution under QEMU, not physical hardware.
+
+### Bounded RSX PUT/GET queue (original homebrew)
+
+Cell Valley no longer sends individual clear or draw ranges to the host.
+It registers a guest-RAM control record and a separate writable pushbuffer
+once through a project-local bootstrap. It builds normal method words,
+publishes a **PUT IO offset** with a PPU store, observes **GET**, and recycles
+the first half of its ring with an explicit old jump. The host drains at the
+existing cooperative present boundary. The queue control words and ring are
+ordinary guest RAM, **not physical device MMIO**. One clear / immediate draw
+per drain, an explicit wrap, 1,024 fetched words and 16 KiB of ring storage
+are the limits. Unmapped memory, malformed commands and unsupported jumps
+never advance the acknowledged GET or publish part of a frame. This is not a
+general graphics driver, GCM API, shader translator or title compatibility claim.
+Run `bash ios/test-scene.sh`; its negative guest test checks that a malformed
+END suppresses a preceding legitimate clear and all geometry.
+Public ABI references: [control layout](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/gcm_sys.h),
+[jump flag](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/rsx_internal.h)
+and [jump producer](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
