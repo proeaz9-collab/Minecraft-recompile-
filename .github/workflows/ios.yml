@@ -57,7 +57,7 @@ jobs:
           DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
         run: python3 tools/build_info.py --output build/compiler-abi/build-info.json
       - name: Install independent PowerPC cross assembly and link tools
-        run: sudo apt-get update && sudo apt-get install -y clang binutils-powerpc64-linux-gnu qemu-user
+        run: sudo apt-get update && sudo apt-get install -y clang binutils-powerpc64-linux-gnu qemu-user libelf-dev
       - name: Translate and run compiler-generated PowerPC64 ELFv1 and ELFv2
         run: bash examples/test_compiled_guest.sh
       - name: Compare independent compact-descriptor guest with PowerPC CPU reference
@@ -68,6 +68,8 @@ jobs:
         run: |
           bash examples/test_word_rotate.sh
           bash examples/test_ppu_reference.sh rotword
+      - name: Run original C through verified upstream PSL1GHT startup, link script and sys_fs stubs
+        run: bash examples/test_psl1ght.sh
       - name: Compare translated scalar floating-point C guest against the PowerPC64 CPU
         run: bash examples/test_fpu_guest.sh
       - name: Compare translated 32- and 64-bit atomics against the PowerPC64 CPU

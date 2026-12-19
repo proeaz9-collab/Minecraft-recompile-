@@ -18,7 +18,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 31 PPU regression cases plus 4 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 32 PPU regression cases plus 4 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -234,3 +234,34 @@ separately. `bash ios/test-scene.sh` runs the portable checks.
 [Non-indexed vertex-array simulator job](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50483811333)
 produced a verified artifact with 479 array frames, 99,153 actual vertex
 fetches, 239 wraps, frame 2→479 and complete geometry/camera pixel checks.
+
+26. **Real linker interoperability, not just a handcrafted ELF.** Original
+freestanding C is compiled to PPC64 ELFv1 and linked using byte-for-byte
+upstream PSL1GHT crt0, process metadata, full sys_fs stub assembly and
+lv2.ld. The unmodified upstream ELF-only postlinker fixes the three surviving
+imports after GNU ld section GC. Before the loader change, the exact program
+failed with `invalid size, address, or permissions on PT_LOAD`: the linker
+sets high CELL address-space flags for an RO data region and a writable BSS
+region. It also emits an empty graphics region with no usable alignment, and
+an empty TLS header. The explicit OPD32/CELL-OSABI homebrew profile now maps
+only the observed RO and RW flag combinations with their original access
+bits and ignores only the two exact inert placeholders. No TLS allocation,
+nonempty special GPU mapping, unknown flags or W+X permissions were enabled.
+
+The complete test runs from the upstream entry descriptor, through real CRT,
+Clang C, real call stubs and HLE into our immutable mounted file: results
+42, 0x12345678, short-read sentinel, missing-file error. It checks actual .lib.stub
+record count and the postlinked input's unchanged digest after translation.
+Reproduce: `bash examples/test_psl1ght.sh` (Linux; Clang, GNU PPC64 binutils,
+libelf-dev, GCC/cpp and Python). Inputs are fetched by exact digest; no
+upstream source or binary is vendored. This is a focused ELF and import
+interoperability profile, not full startup/libc, proprietary libraries,
+arbitrary PRX support or a title boot.
+
+[Indexed CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50484127031)
+passed all five jobs. Exact artifact 17308860043 had 607 indexed frames,
+125,649 element reads and 303 wraps. [Crossing-plane artifact run](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50484401339)
+produced artifact 17309020395: both indexed camera captures passed, and the
+separate original depth probe matched all 320 samples per view off and on,
+with opposite winners on either side only when depth was enabled (PID 5977,
+guest frames 2→153). These are iPhone Simulator results only.

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Linux, original program and verified public open-source source files only.
+set -euo pipefail
+cd "$(dirname "$0")/.."; root="$PWD"; d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+sdk="${HB_PSL1GHT_CACHE:-$d/upstream}"
+python3 -B tools/fetch_psl1ght_fixture.py "$sdk"
+sdk="$(cd "$sdk" && pwd)"
+as="${PPC_AS:-powerpc64-linux-gnu-as}";ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
+cd "$d"
+for spec in 'ppu/sprx/common/exports.S stubs' 'ppu/crt/crt0.S crt0' 'ppu/crt/lv2-sprx.S meta'; do
+    read -r input object <<< "$spec"
+    cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" -I"$sdk/ppu/sprx/libsysfs" "$sdk/$input" "$object.s"
+    "$as" -mcell -mregnames -a64 "$object.s" -o "$object.o"
+done
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -S "$root/examples/psl1ght_guest.c" -o guest.s
+"$as" -a64 guest.s -o guest.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o guest.o stubs.o meta.o -o homebrew.elf
+# This unmodified upstream ELF-only utility fills the import counts and
+# ordinary descriptor metadata in our freshly assembled input; no SELF tooling.
+"${CC:-cc}" -O2 "$sdk/tools/sprxlinker/linker.c" -l:libelf.so.1 -o postlink
+./postlink homebrew.elf
+sha256sum homebrew.elf > unchanged
+python3 -B "$root/tools/ppu_aot.py" homebrew.elf --entry-format opd32 --bind-sysfs -o program.c
+sha256sum -c unchanged
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" \
+    program.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs}.c "$root/examples/import_probe.c" -o run
+./run
+python3 -B "$root/examples/check_psl1ght_layout.py" homebrew.elf

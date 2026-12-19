@@ -45,6 +45,15 @@ def read_elf(raw,entry_format='auto'):
     seg=[]; total=0
     for i in range(phnum):
         kind,flags,off,addr,_,n,m,align=struct.unpack_from('>IIQQQQQQ',raw,phoff+i*phsize)
+        if raw[7]==102 and entry_format=='opd32': # ordinary CELL LV2 ELF, explicit profile
+            # Exact segment/access flags emitted by PSL1GHT lv2.ld. Keep the
+            # actual low R/W/X bits. Do not accept arbitrary vendor flag bits.
+            if kind==1 and flags in (0x00400004,0x00600006):
+                flags &= 7
+            # Empty GPU and TLS placeholders emitted even when unused. Only
+            # discard these exact inert forms; real TLS/GPU regions still fail.
+            elif kind==1 and flags==0x06600006 and addr==n==m==0 and off<=len(raw):continue
+            elif kind==7 and flags==4 and addr==n==m==off==0:continue
         if kind in (2,3,7): raise InputError('dynamic loader, imports and TLS unsupported')
         if kind!=1:continue
         if n>m or off+n>len(raw) or addr+m>2**32 or flags & ~7 or flags & 3 == 3:

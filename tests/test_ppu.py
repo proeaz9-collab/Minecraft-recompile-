@@ -76,6 +76,20 @@ class PpuTests(unittest.TestCase):
     def test_non_elf(self):
         for v in (b'',b'SCE\0'+bytes(100),b'\x7fELF'+bytes(100),fixture()[:100]):
             with self.subTest(size=len(v)),self.assertRaises(InputError):generate(v)
+    def test_cell_segment_flags_are_narrow_not_generic_permissions(self):
+        raw=bytearray(fixture([BLR],bytes(8)))
+        # Compact descriptor in an ordinary tagged, initialized RO section.
+        raw[7]=102;struct.pack_into('>Q',raw,24,0x20000)
+        data_off=struct.unpack_from('>Q',raw,120+8)[0]
+        struct.pack_into('>II',raw,data_off,0x10000,0)
+        struct.pack_into('>I',raw,120+4,0x00400004)
+        self.assertIn('ppu_session_open',generate(raw,entry_format='opd32'))
+        for flag in (0x00400007,0x00400006,0x06600006,0x00800004):
+            struct.pack_into('>I',raw,120+4,flag)
+            with self.assertRaises(InputError):generate(raw,entry_format='opd32')
+        struct.pack_into('>I',raw,120+4,0x00400004);raw[7]=0
+        with self.assertRaises(InputError):generate(raw,entry_format='opd32')
+
     def test_invalid_segments(self):
         for off,fmt,v in [(64+4,'I',7),(120+16,'Q',0x10000),(120+16,'Q',2**32),
                            (120+32,'Q',20000),(120,'I',2),(64+48,'Q',511)]:

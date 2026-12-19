@@ -254,3 +254,19 @@ checks 160 interior pixels on each side in each mode and saves both screenshots
 beside the indexed scene pair. The Linux entry-point tests verify guest state,
 vertex bytes, and rollback, not physical GPU output. This is not projection,
 general surface state or full RSX. [Public depth registers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h).
+
+### Upstream PSL1GHT startup and import stubs
+
+`bash examples/test_psl1ght.sh` builds this repository's original C source
+with a real upstream startup and toolchain layout: unmodified CRT assembly,
+process metadata, sys_fs import assembly, linker script and ELF metadata
+postlinker from [PSL1GHT revision bc995bd](https://github.com/ps3dev/PSL1GHT/tree/bc995bd131c0979335786cde7d0d91036bf44b61).
+The produced ordinary ELF is fed directly to the AOT compiler. Its compiled
+entry runs through those stubs to load a four-byte word from an immutable
+mounted asset. The fixture never uses a game binary, SELF utility, firmware or
+system libraries from a console. A first run fetches eight digest-verified
+source files; `HB_PSL1GHT_CACHE` can point to an already populated directory
+for an offline rerun. Use Linux with Clang, GCC/cpp, GNU powerpc64-linux-gnu
+binutils, libelf-dev and Python. The narrow CELL/OPD32 profile handles
+PSL1GHT's RO/RW segment flags and its empty TLS/GPU placeholders only;
+other vendor flags and nonempty special segments are not interpreted.
