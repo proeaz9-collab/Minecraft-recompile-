@@ -26,7 +26,7 @@ Freestanding direct entries and three-word ELFv1 entry descriptors are accepted.
 ## iOS app, SPU and system library tests
 
 - [iOS build and controls](ios/README.md): On macOS with Xcode, run `bash ios/build-ipa.sh`. Set `HB_ELF=/path/to/program.elf` to compile a different supported homebrew. The unsigned device IPA needs normal signing to install. The workflow builds the same app on macOS; see the repository Actions tab for actual run status.
-- [Cell runtime](runtime/cell/README.md): `sh runtime/cell/test.sh` exercises the SPU interpreter, three LV2 queries and a CellPad report encoder. The iOS PPU host binds those three LV2 queries. SPU can move blocks through a permission-checked PPU memory adapter. The diagnostic guest can read input and request a bounded RSX clear or tone through a private ABI; stock PS3 audio and controller APIs and a general RSX FIFO are still unimplemented.
+- [Cell runtime](runtime/cell/README.md): `sh runtime/cell/test.sh` exercises the SPU interpreter, three LV2 queries and a CellPad report encoder. The iOS PPU host binds those three LV2 queries. SPU can move blocks through a permission-checked PPU memory adapter, and the separate portable CLI can run supported readable SPU ELF32-BE files. The diagnostic guest can read input and request a bounded RSX clear or tone through a private ABI; stock PS3 audio and controller APIs and a general RSX FIFO are still unimplemented.
 - `bash ios/test-host.sh` exercises the portable clear-command decoder, framebuffer, input and audio generation. Metal, touch, controller and speakers require Apple hardware for end-to-end tests.
 
 ### Build provenance
@@ -44,3 +44,15 @@ The contributor can add a first-person note via an `AI-Builder-Note` trailer.
 It appears in the Job Summary under **Builder’s note (from the exact commit)**
 and in the artifact JSON. Notes are not copied to successors or other authors’
 commits.
+
+### ARM64 verification
+
+The Actions workflow schedules portable tests on an ARM64 Linux runner before
+or alongside any iOS build. For a local Linux x86-64 cross-check with Zig and
+QEMU user-mode installed:
+```sh
+CC='zig cc -target aarch64-linux-musl -static' PPU_TEST_RUNNER=qemu-aarch64   python3 -B -m unittest discover -s tests -p test_ppu.py
+```
+This checks the generated AArch64 machine code under CPU emulation. It does
+not test the iPhone SDK build, Metal rendering, signing, or a physical device.
+The recompiler and the app still do not use JIT.

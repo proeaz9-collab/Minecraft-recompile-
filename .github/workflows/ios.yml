@@ -15,6 +15,24 @@ on:
 permissions:
   contents: read
 jobs:
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record exact test provenance
+        env:
+          DISPATCH_MODEL: ${{ inputs.contributor_model }}
+          DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
+        run: python3 tools/build_info.py --output build/linux-arm64/build-info.json
+      - name: Run the generated machine code and subsystem tests on ARM64
+        run: |
+          test "$(uname -m)" = aarch64
+          python3 -B -m unittest discover -s tests -v
+          sh runtime/cell/test.sh
+          bash ios/test-host.sh
   ipa:
     runs-on: macos-15
     timeout-minutes: 20

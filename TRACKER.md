@@ -6,7 +6,7 @@ State is based on observed tests, not planned support. The target title is **not
 |---|---|---|
 | PPU AOT | ELF64 BE PPC64 static direct entry or ELFv1 descriptor; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, basic 32/64-bit shifts and sign extension, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared entries), atomic reservation state, FPU/VMX, complete ABI, PRX/TLS and imports |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Kernel page allocator, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
-| SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU scheduling from PPU, async/full MFC, full ISA |
+| SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries; standalone big-endian digital/analog CellPad report encoder | Guest module/PRX imports, threads, synchronization, filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
 | RSX to Metal | Two synthetic RSX methods: set packed clear color and clear a fixed target; streamed by the guest via a private probe call; native Metal clear and blit demo | Guest FIFO/MMIO mapping, rendering/shaders, textures, GPU synchronization |
 | Audio / touch / gamepad | Private synthetic guest ABI can read a touch or controller sample and request an AVAudioEngine PCM beep | Guest-driven CellAudio, controller imports and end-to-end device verification |
@@ -19,6 +19,7 @@ State is based on observed tests, not planned support. The target title is **not
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
-4. Eleven Cell/SPU/LV2/DMA/report test groups: `sh runtime/cell/test.sh`.
+4. Eleven Cell/SPU/LV2/DMA/report test groups and SPU ELF loader/CLI tests: `sh runtime/cell/test.sh`.
 5. Portable RSX/input/framebuffer/audio suite, including guest-generated output: `bash ios/test-host.sh`.
 6. Native PPU → sc → LV2 dispatch cross-module regression is included with the PPU suite.
+7. Verified 20 PPU cases using Zig 0.15.2 to cross-compile AArch64 Linux executables and QEMU user mode to execute them on an x86-64 host. The synthetic demo produced `status=0 r3=42`. Native Linux ARM64 workflow and unsigned iOS device-package workflow are separate checks.

@@ -1,5 +1,6 @@
 """Source-and-run tests: only synthetic programs authored here."""
 import os
+import shlex
 from pathlib import Path
 import struct
 import subprocess
@@ -14,6 +15,9 @@ from ppu_aot import generate, InputError
 def d(op,rt,ra,imm):return op<<26|rt<<21|ra<<16|(imm&65535)
 def xo(dst,a,b,x,rc=0):return 31<<26|dst<<21|a<<16|b<<11|x<<1|rc
 BLR=0x4e800020
+CC=shlex.split(os.environ.get('CC','cc'))
+HOST_RUNNER=shlex.split(os.environ.get('PPU_TEST_RUNNER',''))
+
 class PpuTests(unittest.TestCase):
     def run_guest(self,elf,budget=10000,hook='NULL',extra=()):
         with tempfile.TemporaryDirectory() as tmp:
@@ -22,11 +26,11 @@ class PpuTests(unittest.TestCase):
             if hook!='NULL':host+='static int hook(PpuState *s,void *ctx){(void)ctx;s->r[3]+=s->r[11];return 0;}\n'
             host+=('int main(void){uint64_t r=0;int rc=ppu_guest_run(%d,&r,%s,NULL);'
                    'printf("%%d %%" PRIu64 "\\n",rc,r);return 0;}'%(budget,hook))
-            (t/'main.c').write_text(host)
-            subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
+            (t/'main.c').write_text(host+'\n')
+            subprocess.run([*CC,'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
                            '-I',str(ROOT/'runtime'),str(t/'guest.c'),str(ROOT/'runtime/ppu.c'),
                            str(t/'main.c'),'-o',str(t/'host')],check=True)
-            return tuple(map(int,subprocess.check_output([str(t/'host')]).split()))
+            return tuple(map(int,subprocess.check_output([*HOST_RUNNER,str(t/'host')]).split()))
     def test_demo(self):self.assertEqual(self.run_guest(fixture()),(0,42))
     def test_descriptor_toc(self):
         self.assertEqual(self.run_guest(fixture([d(14,3,2,7),BLR],descriptor=True)),(0,0x20007))
@@ -128,9 +132,9 @@ class CellIntegration(unittest.TestCase):
         words=[d(14,11,0,147),0x44000002,BLR]
         with tempfile.TemporaryDirectory() as tmp:
             t=Path(tmp); (t/'guest.c').write_text(generate(fixture(words)))
-            (t/'main.c').write_text('#include "ppu_lv2.h"\nint main(void){uint64_t r=0;return ppu_guest_run(3,&r,ppu_lv2_dispatch,0)!=0 || r!=79800000;}')
+            (t/'main.c').write_text('#include "ppu_lv2.h"\nint main(void){uint64_t r=0;return ppu_guest_run(3,&r,ppu_lv2_dispatch,0)!=0 || r!=79800000;}\n')
             src=[t/'main.c',t/'guest.c',ROOT/'runtime/ppu.c',ROOT/'runtime/cell/ppu_lv2.c',ROOT/'runtime/cell/lv2.c']
-            subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
+            subprocess.run([*CC,'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
                             '-I',str(ROOT/'runtime'),'-I',str(ROOT/'runtime/cell'),*map(str,src),'-o',str(t/'host')],check=True)
-            subprocess.run([str(t/'host')],check=True)
+            subprocess.run([*HOST_RUNNER,str(t/'host')],check=True)
 if __name__=='__main__':unittest.main()

@@ -2,13 +2,25 @@
 Run `sh runtime/cell/test.sh` from the project root. The core is standard C11, no JIT or platform dependencies. This directory is not a PS3 firmware or a complete Cell library.
 
 ## SPU
-Allocate a `Spu` on the heap or in static storage. Call `spu_reset`, then `spu_load` for your own big-endian raw SPU instructions and data. Set the public `pc` to the aligned entry address if it is not zero. `spu_run(s, n)` grants at most n instructions before yielding. This loader is **not** an SPU ELF linker; the embedding host must arrange the local-store image. No PPU-side thread manager is implemented here.
+Allocate a `Spu` on the heap or in static storage. Call `spu_reset`, then `spu_load` for your own big-endian raw SPU instructions and data. Set the public `pc` to the aligned entry address if it is not zero. `spu_run(s, n)` grants at most n instructions before yielding. For a plain executable rather than raw instruction bytes, see the separate SPU ELF loader below. No PPU-side thread manager is implemented here.
 
 Implemented: 128 × 128-bit registers; preferred scalar slot (word 0); 256 KiB byte-addressable local store; big-endian fetch and quadword transfers; aligned/wrapped architectural local-store addresses; explicit mailbox backpressure. Mnemonics: **stop, lnop, nop, il, ilhu, iohl, a, ai, sf, and, or, xor, ceq, lqd, stqd, brz, brnz, br, rdch, wrch, rchcnt**. No floating point, byte shuffles, interrupts, signal channels or full SPU ISA. Instructions outside the subset return an error instead of silently succeeding.
 
 For IN mailbox channel 29, `spu_send` queues up to four host words. For OUT channel 28, `spu_receive` removes one guest word. Waiting operations leave the PC in place; resume after the host services the queue. Host and guest use a cooperative, single-threaded schedule. Register words are numeric host integers; data and instruction memory are big-endian bytes.
 
 The tests include a fixed instruction-byte stream (inbound number minus one sent twice), FIFO wrap, stalled restart, 128-bit moves, lane-wise integer comparisons and overflow, PC wrap, negative branch offsets, execution budget, malformed input, and unsupported channels/opcodes.
+
+## Run a readable SPU ELF file
+
+Build the portable command-line host from the project root:
+```sh
+cc -std=c11 -O2 runtime/cell/spu.c runtime/cell/spu_elf.c runtime/cell/spu_run.c -o spu-run
+./spu-run sample.elf 10000 43
+```
+
+The optional integer budget and up to four optional trailing inbound mailbox words can be decimal or `0x` hex. The runner prints outbound mailbox words and the SPU stop code. It expects a freely readable **ELF32 big-endian ET_EXEC for EM_SPU**, not a PPU ELF or packaged executable. It never allocates executable host memory and stops at unsupported guest instructions, a blocked mailbox, or a spent budget. Its CLI caps the input at 4 MiB and does not mount PPU memory.
+
+For embedding, `spu_load_elf` checks the header, nonoverlapping PT_LOAD regions and the aligned, file-backed executable entry before replacing any SPU state. It initializes zero-fill and the minimal stack described in [SPU ABI §2.5.1](https://ps3linux.net/ps3-filez/cellsdk-docs/3.1/standards/SPU_ABI-Specification_1.9.pdf). Bind MFC memory after loading. No ELF overlay, dynamic linking, imports, relocation processing, host argv or runtime startup library. This is an interpreter for the same subset listed above, not a complete SPU execution environment.
 
 ## Synchronous MFC DMA
 
