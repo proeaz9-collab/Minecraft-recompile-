@@ -14,6 +14,9 @@ MAX_INSNS = 131072
 STACK = 0xdff00000
 STACK_SIZE = 1024*1024
 RETURN = 0xfffffffffffffffc
+TLS_BASE = 0xdfc00000
+TLS_MAX = 64 * 1024
+TLS_TP_OFFSET = 0x7000
 
 class InputError(ValueError): pass
 
@@ -32,7 +35,7 @@ def compact_opd(fetch,address):
     fetch(target,4,1)  # Only target code, not descriptor location, must be executable.
     return target,toc
 
-def read_elf(raw,entry_format='auto'):
+def read_elf(raw,entry_format='auto',static_tls=False):
     if len(raw)>MAX_INPUT: raise InputError('input exceeds 8 MiB homebrew limit')
     if raw[:7] != b'\x7fELF\x02\x02\x01' or len(raw)<64:
         raise InputError('expected a readable big-endian ELF64, not a game container')
@@ -42,19 +45,30 @@ def read_elf(raw,entry_format='auto'):
     if phoff<64 or phoff+phnum*phsize>len(raw):raise InputError('truncated program headers')
     abi &= 3
     if abi==3:raise InputError('unknown PPC64 ELF ABI')
-    seg=[]; total=0
+    cell=raw[7]==102 and entry_format=='opd32'
+    if static_tls and not cell:raise InputError('static TLS requires a CELL-OSABI OPD32 executable')
+    seg=[]; load_offsets=[]; total=0; tls=None; tls_seen=False
     for i in range(phnum):
-        kind,flags,off,addr,_,n,m,align=struct.unpack_from('>IIQQQQQQ',raw,phoff+i*phsize)
-        if raw[7]==102 and entry_format=='opd32': # ordinary CELL LV2 ELF, explicit profile
+        kind,flags,off,addr,phys,n,m,align=struct.unpack_from('>IIQQQQQQ',raw,phoff+i*phsize)
+        if cell: # ordinary CELL LV2 ELF, explicit profile
             # Exact segment/access flags emitted by PSL1GHT lv2.ld. Keep the
             # actual low R/W/X bits. Do not accept arbitrary vendor flag bits.
             if kind==1 and flags in (0x00400004,0x00600006):
                 flags &= 7
-            # Empty GPU and TLS placeholders emitted even when unused. Only
-            # discard these exact inert forms; real TLS/GPU regions still fail.
+            # Never map a vendor graphics segment.
             elif kind==1 and flags==0x06600006 and addr==n==m==0 and off<=len(raw):continue
-            elif kind==7 and flags==4 and addr==n==m==off==0:continue
-        if kind in (2,3,7): raise InputError('dynamic loader, imports and TLS unsupported')
+        if kind==7 and cell:
+            if tls_seen:raise InputError('duplicate PT_TLS')
+            tls_seen=True
+            if flags==4 and addr==phys==n==m==off==0:continue # observed inert placeholder
+            if not static_tls:raise InputError('nonempty PT_TLS requires explicit --static-tls')
+            if (flags!=4 or not addr or phys!=addr or not 0<m<=TLS_MAX or n>m or
+                off+n>len(raw) or addr+m>2**32 or not 0<align<=TLS_MAX or align&(align-1) or
+                addr%align or (n and off%align)):
+                raise InputError('invalid static TLS template layout or alignment')
+            tls=(addr,off,n,m)
+            continue
+        if kind in (2,3,7): raise InputError('dynamic loader, interpreter or unsupported TLS profile')
         if kind!=1:continue
         if n>m or off+n>len(raw) or addr+m>2**32 or flags & ~7 or flags & 3 == 3:
             raise InputError('invalid size, address, or permissions on PT_LOAD')
@@ -65,9 +79,27 @@ def read_elf(raw,entry_format='auto'):
         if total>MAX_MAPPED or len(seg)>=63:raise InputError('guest mapping limit exceeded')
         if addr<STACK+STACK_SIZE and STACK<addr+m:raise InputError('segment overlaps reserved stack')
         if any(addr<s.base+s.size and s.base<addr+m for s in seg):raise InputError('overlapping segments')
-        seg.append(Segment(addr,m,flags,raw[off:off+n]))
+        seg.append(Segment(addr,m,flags,raw[off:off+n]));load_offsets.append(off)
+    tls_segment=None
+    tls_base=0
+    if tls is not None:
+        addr,off,n,m=tls
+        # .tdata must be exactly the same read-capable, non-executable
+        # file-backed bytes also mapped by a normal PT_LOAD. A pure .tbss
+        # segment has no template bytes to resolve. Its vaddr is alignment
+        # metadata; GNU ld can place it just beyond the surrounding LOAD.
+        if n and not any(s.flags&4 and not s.flags&1 and s.base<=addr and addr+n<=s.base+len(s.data)
+                         and off==origin+addr-s.base for s,origin in zip(seg,load_offsets)):
+            raise InputError('initialized TLS outside a suitable file-backed PT_LOAD')
+        if total+m>MAX_MAPPED or len(seg)>=63 or any(
+            TLS_BASE<s.base+s.size and s.base<TLS_BASE+m for s in seg):
+            raise InputError('static TLS region collides or exceeds guest mapping limits')
+        tls_segment=Segment(TLS_BASE,m,6,raw[off:off+n])
+        seg.append(tls_segment)
+        tls_base=TLS_BASE
     def fetch(addr,n,access):
         for s in seg:
+            if s is tls_segment:continue # runtime copy is not ELF metadata/code
             if s.flags & access == access and s.base<=addr and addr+n<=s.base+len(s.data):
                 return s.data[addr-s.base:addr-s.base+n]
         raise InputError(f'address 0x{addr:x} is not in a suitable file-backed segment')
@@ -88,7 +120,7 @@ def read_elf(raw,entry_format='auto'):
     elif entry_format=='auto':
         entry,toc,env=resolve(entry)
     else:raise InputError('unknown entry format')
-    return seg,entry,toc,env,fetch,abi,resolve
+    return seg,entry,toc,env,fetch,abi,resolve,tls_base
 
 def symbol_roots(raw,names,resolve):
     if not names:return []
@@ -382,8 +414,8 @@ ADD_FLAGS = """static inline uint64_t add_flags(PpuState *s,uint64_t a,uint64_t 
  return result;
 }"""
 
-def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(), import_sysfs=False, import_homebrew=False):
-    seg,entry,toc,env,fetch,abi,resolve=read_elf(raw,entry_format)
+def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(), import_sysfs=False, import_homebrew=False, static_tls=False):
+    seg,entry,toc,env,fetch,abi,resolve,tls=read_elf(raw,entry_format,static_tls)
     if len(opd_roots)>256:raise InputError('too many explicit OPD32 roots')
     imported=bind_imports(raw,seg,fetch,Segment,InputError,import_homebrew) if import_sysfs or import_homebrew else []
     decoded=[compact_opd(fetch,addr)[0] for addr in opd_roots]
@@ -412,7 +444,7 @@ def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(
         out.append(f' if((rc=ppu_map(s,{ss.base}u,{ss.size}u,{ss.flags}u,{img},{len(ss.data)}u)))goto done;')
     out += [f' if((rc=ppu_map(s,{STACK}u,{STACK_SIZE}u,6,NULL,0)))goto done;',
             f' s->r[1]={u64(STACK+STACK_SIZE-0x100)};s->r[2]={u64(toc)};s->r[11]={u64(env)};',
-            f' s->r[12]={u64(entry if abi==2 else 0)};',
+            f' s->r[12]={u64(entry if abi==2 else 0)};s->r[13]={u64(tls+TLS_TP_OFFSET if tls else 0)};',
             f' s->pc={u64(entry)};s->lr={u64(RETURN)};g->opened=1;return PPU_OK;',
             'done: ppu_session_close(g);return rc;}',
             'int ppu_session_step(PpuSession *g,uint64_t budget,uint64_t *result,PpuSyscall syscall,void *context){',
@@ -451,10 +483,12 @@ def main():
                     help='bind supported sys_fs imports from a sectioned homebrew .lib.stub table offline')
     ap.add_argument('--bind-homebrew',action='store_true',
                     help='bind the supported sys_fs, sys_io and cellGcmSys functions in sectioned ordinary ELFs')
+    ap.add_argument('--static-tls',action='store_true',
+                    help='one statically linked local-exec TLS block in an explicit CELL OPD32 guest; no TLS runtime')
     args=ap.parse_args()
     try:
         with args.elf.open('rb') as f:raw=f.read(MAX_INPUT+1)
-        code=generate(raw,args.code_entry,args.code_symbol,args.entry_format,args.opd32_root,args.bind_sysfs,args.bind_homebrew)
+        code=generate(raw,args.code_entry,args.code_symbol,args.entry_format,args.opd32_root,args.bind_sysfs,args.bind_homebrew,args.static_tls)
         args.output.write_text(code,encoding='utf-8')
     except (OSError,InputError) as exc:ap.exit(2,f'ppu-aot: {exc}\n')
 if __name__=='__main__':main()

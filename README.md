@@ -300,3 +300,28 @@ test pattern is used for rendering. Run `bash examples/test_psl1ght.sh` and
 remains separate. Only CPU-written pixels, linear pitch, the stated size and
 synchronous flips on an empty queue are supported. This does **not** emulate
 queued flip packets, vblank, GPU rendering to local memory, or a game frame.
+
+### Static TLS for an authored CELL ELF (local prototype)
+
+A real upstream-linker homebrew ELF can carry a nonempty PT_TLS even when
+there are no shared modules. In the explicit CELL OSABI / OPD32 profile,
+`--static-tls` makes one private static local-exec TLS block per PPU session.
+Initialized bytes must be backed by the matching non-executable PT_LOAD;
+the loader zeroes the remainder and initializes the PPC64 r13 thread pointer.
+Pure .tbss is separately supported. The guest mapping is capped at 64 KiB.
+Set `HB_STATIC_TLS=1` with `HB_ELF` and `HB_ENTRY_FORMAT=opd32`
+for an authored custom iOS build. Both test fixtures passed its offline
+translation step on Linux. Xcode was unavailable; no iOS build or launch
+was verified for this change.
+
+Reproduce with `bash examples/test_psl1ght_tls.sh` using the same Linux
+dependencies as the upstream startup test plus qemu-user. This builds both
+original CELL ELFs with unchanged upstream crt0/linker and compares full
+results to the same compiler-produced object in a standalone Linux
+PowerPC reference. Set `HB_TLS_ARTIFACT_DIR` to retain both owned ELF files
+and their checked 16-byte outputs. To test a second target, set
+`HB_TLS_TEST_CC` to its compiler (or compiler wrapper) and
+`HB_TLS_TEST_RUNNER` to its Linux user-mode emulator; the host SDK tools
+still use `CC`. The x86-64 Linux and emulated AArch64 Linux results matched
+the independent PPC64 reference. No runtime TLS lookups, dynamic
+relocations, pthreads, PRX or retail inputs are supported by this milestone.

@@ -24,6 +24,7 @@ if [[ -z "${HB_ELF:-}" ]]; then
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
 translate_options=(--entry-format "$entry_format")
+if [[ "${HB_STATIC_TLS:-0}" == 1 ]]; then translate_options+=(--static-tls); fi
 if [[ "$bind_homebrew" == 1 ]]; then translate_options+=(--bind-homebrew); fi
 if [[ "$bind_sysfs" == 1 ]]; then translate_options+=(--bind-sysfs); fi
 # Space-separated known numeric descriptor addresses; no command evaluation.

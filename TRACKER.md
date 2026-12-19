@@ -4,7 +4,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 | Area | Implemented in this checkpoint | Open work |
 |---|---|---|
-| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor, ELFv2 global entry or explicit compact OPD32 descriptor; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension, word and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), multithreaded memory ordering, full FPU/VMX, complete ABI, PRX/TLS and imports |
+| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor, ELFv2 global entry or explicit compact OPD32 descriptor; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension, word and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), multithreaded memory ordering, full FPU/VMX, complete ABI, dynamic TLS and PRX/imports |
 | Scalar PPU floating point | Binary64 arithmetic, unordered compare and CR fields, sign/bit moves, binary32 and 64-bit guest memory, limited conversion, including 32-bit truncation via stfiwx | FPSCR, guest rounding/traps/record forms, scalar single-precision arithmetic, SIMD and PS3 exception fidelity |
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
@@ -365,3 +365,30 @@ white tint are supported. No shaders, swizzled/compressed formats, mipmaps,
 perspective interpolation, blending, hardware raster, physical iPhone or
 retail-game verification. This change was not published or run in Simulator.
 [Public SDK method setup](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/librsx/commands_impl.h#L993-L1090).
+
+31. **Local-only: run a real nonempty static TLS ELF.** An original
+freestanding C guest using _Thread_local produced a nonempty PT_TLS when
+linked by the pinned, unmodified PSL1GHT CRT and lv2.ld. Without opt-in the
+translation still rejects that layout. With explicit --static-tls and OPD32,
+an independent 64 KiB-bounded private block is copied for each PPU session:
+the exact file-backed initializer, zero-filled .tbss and padding, and
+PPC64 r13 at block+0x7000. A second ordinary ELF uses only .tbss (no file
+template) and boots too. The host reads canaries, alternates two open
+sessions, observes different copies after guest stores, and reopens one
+session to prove reset. The independent Linux QEMU adapter executes the
+same compiler object and compares four full 64-bit results across both
+cases. Both input ELFs are byte-identical before and after translation.
+
+`bash examples/test_psl1ght_tls.sh` reproduces both real linker profiles,
+and rejects 32 malformed/profile-mismatch cases in total: duplicate or
+non-readonly TLS, non-file-backed/executable initializer, bad alignment,
+overflow, conflicting mapping, wrong ABI, and dynamic/interpreter headers.
+Both x86-64 Linux and AArch64 Linux under QEMU ran the translated probes;
+their 16-byte outputs in both profiles matched the independent PPC64 oracle
+byte for byte. The actual iOS package script accepted both authored OPD32
+ELFs with `HB_STATIC_TLS=1` through the translation stage and rejected
+them without it. The next step requires Xcode; no Apple SDK object, IPA,
+simulator, or device execution was verified for this local change.
+This does not support a general TLS runtime or TCB, additional
+PPU threads, dynamic relocations, TLS imports/PRX, arbitrary newlib startup,
+nor Minecraft.
