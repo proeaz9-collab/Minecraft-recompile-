@@ -896,3 +896,13 @@ before open with fstat and seek-to-end after open, then reads the expected
 word at its unchanged cursor. The Cell suite checks empty assets, full
 handle tables, missing or malformed paths, and unchanged output and
 reservation after denied lookups. No host filesystem is involved.
+
+64. **Local: discover mounted resources by listing the virtual root.**
+The upstream PSL1GHT directory imports use LV2 805–807 and enumerate
+only the flat `/app_home` mount. The dispatcher produces real CellFsDirent
+records in mount order, shares the bounded handle table, and keeps
+per-directory cursors independent. Both destination buffers and the cursor
+stay unchanged if a call fails. The original compiled guest enumerates
+the mounted files and distinguishes a missing asset; Cell tests cover
+independent cursors, EOF, denied paths, bad output spans and closed
+handles. No host enumeration or unverified positioned-read ABI is added.

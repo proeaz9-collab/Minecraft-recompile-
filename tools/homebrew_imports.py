@@ -3,7 +3,8 @@ import struct
 
 STUB_BASE=0xdfe00000
 # Public sys_fs NIDs. Only these read-only operations are linked.
-FS={0x718bf5f8:801,0x4d5ff8e2:802,0x2cb51f0d:804,0x7de6dced:808,0xef3efa34:809,0xa397d042:818}
+FS={0x718bf5f8:801,0x4d5ff8e2:802,0x2cb51f0d:804,0x3f61245c:805,0x5c74903d:806,
+    0xff42dcc3:807,0x7de6dced:808,0xef3efa34:809,0xa397d042:818}
 
 # These private trap numbers connect generated guest thunks to the host pad
 # and GCM adapters. They are deliberately NOT presented as guest-visible LV2 numbers.

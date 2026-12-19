@@ -1,4 +1,4 @@
-/* Original freestanding program. The six called functions come exclusively
+/* Original freestanding program. All nine file calls come exclusively
  * from unmodified PSL1GHT import stubs; this file contains no syscall or
  * knowledge of descriptors, NIDs, module records or emulator trap values. */
 extern int sysFsOpen(const char *,int,int *,void *,unsigned long);
@@ -14,10 +14,47 @@ typedef struct __attribute__((packed)) {
 _Static_assert(sizeof(FsStat)==52 && __builtin_offsetof(FsStat,size)==36,"PPU sysFSStat layout");
 extern int sysFsFstat(int,FsStat *);
 extern int sysFsStat(const char *,FsStat *);
+
+typedef struct { unsigned char type,len; char name[256]; } Dirent;
+_Static_assert(sizeof(Dirent)==258 && __builtin_offsetof(Dirent,name)==2,"PPU directory-entry layout");
+extern int sysFsOpendir(const char *,int *);
+extern int sysFsReaddir(int,Dirent *,unsigned long *);
+extern int sysFsClosedir(int);
+
+static int named(const Dirent *entry,const char *name,unsigned len){
+    if(entry->len!=len || entry->name[len])return 0;
+    for(unsigned k=0;k<len;k++)if(entry->name[k]!=name[k])return 0;
+    return 1;
+}
+
+static unsigned list_assets(void){
+    int dir;
+    if(sysFsOpendir("/app_home/",&dir))return 0;
+    unsigned seen=0;
+    for(unsigned i=0;i<4;i++){
+        Dirent entry;
+        unsigned long n=0;
+        if(sysFsReaddir(dir,&entry,&n))break;
+        if(!n){
+            return sysFsClosedir(dir) ? 0 : seen;
+        }
+        if(n!=sizeof entry || entry.type!=2)break;
+        unsigned bit=named(&entry,"index.bin",9) ? 1u :
+                     named(&entry,"empty.dat",9) ? 2u :
+                     named(&entry,"data.bin",8) ? 4u : 0u;
+        if(!bit || (seen&bit))break;
+        seen|=bit;
+    }
+    (void)sysFsClosedir(dir);
+    return 0;
+}
+
 unsigned long _initialize(void) {
     static const char path[]="/app_home/data.bin";
     FsStat by_path,by_fd;
+    const unsigned seen=list_assets();
     int status=sysFsStat(path,&by_path);
+    if(seen!=(status ? 3u : 7u))return 0xdecafu;
     if(status)return (unsigned long)(long)status;
     int fd;
     status=sysFsOpen(path,0,&fd,(void *)0,0);

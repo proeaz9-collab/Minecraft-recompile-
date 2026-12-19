@@ -83,7 +83,8 @@ exact, flat `/app_home/name` entries. Hosts must retain names and bytes.
 The PPU dispatcher accepts an optional `CellFs *` as its context. Calls
 801/802/804/808/809/818 implement the read-only open/read/close/stat/fstat/seek signatures visible
 in the [PSL1GHT file wrappers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/file.h).
-There are eight independent open handles per guest machine. Reads return a
+There are eight independent file or directory handles per guest machine.
+File reads return a
 64-bit big-endian count, including zero at EOF; a call copies at most 64 KiB.
 A transfer must fit a single writable guest region and must not overlap its
 count pointer. A rejected transfer does not advance the cursor. Seek uses a
@@ -100,6 +101,13 @@ read-only file with the mounted asset length, synthetic zero owner and
 timestamps, and a virtual 4096-byte preferred block size. It does not
 query host metadata or partly write a denied result. Unmounted names,
 alternate spellings and relative traversal are not resolved.
-Open supports only flag zero and no auxiliary arguments. Writes, directories, mounting a
-device, and resolution to host paths are not implemented. Closing/resetting a
+Calls 805–807 enumerate the virtual `/app_home` root (with or without a
+trailing slash) from the explicitly mounted assets. Each open cursor walks
+the mount order and produces one 258-byte CellFsDirent (type, name length,
+NUL-terminated basename and zero padding), with a big-endian count of
+258 bytes or zero at EOF. Invalid or overlapping output buffers leave both
+outputs and the cursor unchanged. Stat describes this root as a read-only
+directory. Subdirectories, synthetic dot entries, writes, device mounts and
+resolution to host paths are not implemented. File open supports only flag
+zero and no auxiliary arguments. Closing/resetting a
 session drops handles but preserves its host-provided mount definitions.

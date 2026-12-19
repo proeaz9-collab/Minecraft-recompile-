@@ -13,7 +13,81 @@ static uint32_t invoke(PpuState *p,CellFs *fs,uint64_t n,uint64_t a,uint64_t b,u
 static uint64_t load(PpuState *p,uint32_t a,unsigned n) {
     uint64_t v=0; assert(ppu_read(p,a,n,&v)==PPU_OK);return v;
 }
+
+static void entry_is(PpuState *p,uint32_t a,const char *name){
+    const size_t len=name ? strlen(name) : 0;
+    assert(load(p,a,1)==(name ? 2u : 0u) && load(p,a+1,1)==len);
+    for(unsigned i=0;i<256;i++)
+        assert(load(p,a+2+i,1)==(i<len ? (uint8_t)name[i] : 0));
+}
+
+static void test_directory(void){
+    CellFs fs={0};PpuState p={0};
+    const char root[]="/app_home",slash[]="/app_home/",file[]="/app_home/tile.raw",
+               slashdot[]="/app_home/.",meta[]="/app_home/index.bin";
+    const uint8_t pixel=0x53;
+    assert(cell_fs_mount(&fs,file,&pixel,sizeof pixel));
+    assert(cell_fs_mount(&fs,meta,NULL,0));
+    assert(ppu_map(&p,0x3000,0x800,PPU_R|PPU_W,NULL,0)==PPU_OK);
+    assert(ppu_map(&p,0x4800,258,PPU_R,NULL,0)==PPU_OK);
+    const uint32_t a=0x3000,b=0x3020,c=0x3040,d=0x3060,fd=0x3100,count=0x3140,out=0x3204,st=0x3500;
+    assert(ppu_store_bytes(&p,a,root,sizeof root)==PPU_OK);
+    assert(ppu_store_bytes(&p,b,slash,sizeof slash)==PPU_OK);
+    assert(ppu_store_bytes(&p,c,file,sizeof file)==PPU_OK);
+    assert(ppu_store_bytes(&p,d,slashdot,sizeof slashdot)==PPU_OK);
+    assert(ppu_write(&p,fd,4,0xdeadbeef)==PPU_OK);
+    assert(invoke(&p,&fs,805,c,fd,0,0)==0x8001002e);
+    assert(invoke(&p,&fs,805,d,fd,0,0)==0x80010006 && load(&p,fd,4)==0xdeadbeef);
+    assert(invoke(&p,&fs,805,a,fd,0,0)==0);
+    const uint64_t root1=load(&p,fd,4);
+    assert(invoke(&p,&fs,805,b,fd,0,0)==0);
+    const uint64_t root2=load(&p,fd,4);
+    assert(root1!=root2);
+    assert(invoke(&p,&fs,801,c,0,fd,0)==0);
+    const uint64_t regular=load(&p,fd,4);
+    assert(regular!=root1 && regular!=root2);
+    assert(invoke(&p,&fs,808,a,st,0,0)==0 && load(&p,st,4)==040555);
+    assert(invoke(&p,&fs,809,root1,st,0,0)==0 && load(&p,st,4)==040555);
+    assert(invoke(&p,&fs,804,root1,0,0,0)==0x8001002a);
+    assert(invoke(&p,&fs,806,regular,out,count,0)==0x8001002a);
+    assert(invoke(&p,&fs,807,regular,0,0,0)==0x8001002a);
+    assert(invoke(&p,&fs,818,root1,0,1,count)==0x8001002a);
+    assert(ppu_write(&p,out-4,4,0x11223344)==PPU_OK && ppu_write(&p,out+258,4,0x55667788)==PPU_OK);
+    assert(ppu_write(&p,out,4,0xab324156)==PPU_OK && ppu_write(&p,count,8,0x7965)==PPU_OK);
+    assert(ppu_load_reserve(&p,out,4,&p.r[31])==PPU_OK && p.reservation_width==4);
+    assert(invoke(&p,&fs,806,root1,out,0x4800,0)==0x8001000d);
+    assert(invoke(&p,&fs,806,root1,out,out+4,0)==0x8001000d);
+    assert(load(&p,out,4)==0xab324156 && p.reservation_width==4);
+    assert(invoke(&p,&fs,806,root1,0x4800,count,0)==0x8001000d);
+    assert(invoke(&p,&fs,806,root1,0x3700,count,0)==0x8001000d && load(&p,count,8)==0x7965);
+    assert(invoke(&p,&fs,806,root1,out,count,0)==0 && load(&p,count,8)==258);
+    entry_is(&p,out,"tile.raw");
+    assert(load(&p,out-4,4)==0x11223344 && load(&p,out+258,4)==0x55667788);
+    assert(invoke(&p,&fs,806,root1,out,count,0)==0 && load(&p,count,8)==258);
+    entry_is(&p,out,"index.bin");
+    for(unsigned i=0;i<2;i++){
+        assert(invoke(&p,&fs,806,root1,out,count,0)==0 && load(&p,count,8)==0);
+        entry_is(&p,out,NULL);
+    }
+    assert(invoke(&p,&fs,806,root2,out,count,0)==0 && load(&p,count,8)==258);
+    entry_is(&p,out,"tile.raw");
+    assert(invoke(&p,&fs,802,regular,out,1,count)==0 && load(&p,count,8)==1 && load(&p,out,1)==pixel);
+    for(unsigned i=3;i<CELL_FS_FDS;i++)assert(invoke(&p,&fs,805,b,fd,0,0)==0);
+    assert(invoke(&p,&fs,805,a,fd,0,0)==0x8001002c);
+    assert(invoke(&p,&fs,807,root1,0,0,0)==0 && invoke(&p,&fs,807,root1,0,0,0)==0x8001002a);
+    cell_fs_close_all(&fs);
+    assert(invoke(&p,&fs,806,root2,out,count,0)==0x8001002a);
+    assert(invoke(&p,&fs,805,a,fd,0,0)==0 && invoke(&p,&fs,806,load(&p,fd,4),out,count,0)==0);
+    entry_is(&p,out,"tile.raw");
+    CellFs empty={0};
+    assert(invoke(&p,&empty,805,b,fd,0,0)==0 && invoke(&p,&empty,806,load(&p,fd,4),out,count,0)==0);
+    assert(load(&p,count,8)==0);
+    entry_is(&p,out,NULL);
+    ppu_drop(&p);
+}
+
 int main(void) {
+    test_directory();
     CellFs fs={0}; PpuState p={0};
     static uint8_t asset[65540];
     for(size_t i=0;i<sizeof asset;i++)asset[i]=(uint8_t)(0x5a+i);
@@ -127,5 +201,5 @@ int main(void) {
     assert(ppu_store_bytes(&p,st,sentinel,52)==PPU_OK);
     assert(invoke(&p,&fs,808,0x2000,st,0,0)==no);
     for(unsigned i=0;i<52;i+=4)assert(load(&p,st+i,4)==0xa5a5a5a5u);
-    ppu_drop(&p);puts("read-only asset FS: path stat/fstat, independent descriptors, seek, bounds, short reads and reset passed");
+    ppu_drop(&p);puts("read-only asset FS: virtual directory enumeration, path stat/fstat, independent descriptors, seek, bounds and reset passed");
 }
