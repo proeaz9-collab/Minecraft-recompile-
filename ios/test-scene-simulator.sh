@@ -85,3 +85,37 @@ assert p["app_pid"]==int(sys.argv[2]) and 0<p["left_guest_frame"]<p["right_guest
 print("Occlusion guest counters",p)
 CHECK_DEPTH
 printf '%s\n' 'Verified crossing Z planes on/off in a separate original guest with identical geometry and draw order.' >> "$out/render-result.txt"
+
+# Optional for a local run; in CI the ELF is the same original PPC program
+# already tested by the compiler job, linked with real public GCM stubs.
+if [[ -n "${HB_SCANOUT_ELF:-}" ]]; then
+    xcrun simctl terminate "$device" "$bundle"
+    tmp_scanout="$(mktemp -d)"
+    HB_ELF="$HB_SCANOUT_ELF" HB_ENTRY_FORMAT=opd32 HB_BIND_HOMEBREW=1 HB_TARGET=simulator bash ios/build-ipa.sh "$tmp_scanout/build"
+    xcrun simctl uninstall "$device" "$bundle"
+    xcrun simctl install "$device" "$tmp_scanout/build/HomebrewAOT.app"
+    data_dir="$(xcrun simctl get_app_container "$device" "$bundle" data)"
+    launch="$(xcrun simctl launch "$device" "$bundle" --hb-scene-sequence --hb-scanout-test)"
+    scan_pid="${launch##*: }"; [[ "$scan_pid" =~ ^[0-9]+$ ]]
+    for id in 2 5; do
+        if [[ "$id" == 5 ]]; then touch "$data_dir/tmp/hb-scene-pan-right";fi
+        ok=false
+        for attempt in 1 2 3 4 5; do
+            sleep 2; xcrun simctl io "$device" screenshot "$out/scanout-$id.png"
+            if "${HB_VERIFY_PYTHON:-python3}" ios/verify_scanout_screenshot.py "$out/scanout-$id.png" "$id";then ok=true;break;fi
+        done
+        "$ok"
+    done
+    cp "$data_dir/tmp/hb-scene-proof.json" "$out/scanout-sequence.json"
+    python3 - "$out/scanout-sequence.json" "$scan_pid" "$HB_SCANOUT_ELF" <<'CHECK_SCANOUT'
+import hashlib,json,sys
+path=sys.argv[1];p=json.load(open(path))
+assert p['app_pid']==int(sys.argv[2]) and p['left_guest_frame']==1 and p['display_flips']==2,p
+assert (p['first_display_id'],p['display_id'],p['display_pitch'])==(2,5,128) and p['public_gcm'] and p['scanout_valid'],p
+assert p['queue_drains']==p['indices_fetched']==0,p
+p['original_elf_sha256']=hashlib.sha256(open(sys.argv[3],'rb').read()).hexdigest()
+with open(path,'w') as f:json.dump(p,f)
+print('Actual guest local scanout proof:',p)
+CHECK_SCANOUT
+    printf '%s\n' 'Verified two public flips and changed pixels from a third, independently linked original guest.' >> "$out/render-result.txt"
+fi

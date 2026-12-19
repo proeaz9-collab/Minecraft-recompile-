@@ -121,6 +121,11 @@ class PpuTests(unittest.TestCase):
         words[-2:-2]=[xo(6,5,5,266|512,1)]
         self.assertEqual(self.run_guest(fixture(words,bytes.fromhex('7fffffffffffffff'))),
                          (0,0x80000000)) # OV clears, SO does not
+    def test_mfocrf_invalid_fields(self):
+        base=(31<<26)|(3<<21)|(1<<20)|(19<<1)
+        for bad in (0,3<<12,255<<12,(1<<12)|1,(1<<12)|(1<<11)):
+            with self.subTest(bad=bad),self.assertRaises(InputError):generate(fixture([base|bad,BLR]))
+
     def test_load_store_index_update_and_sign(self):
         words=[d(15,4,0,2),d(14,5,0,8),d(14,3,0,-7),
                xo(3,4,5,181),d(14,5,0,6),xo(3,4,5,375),BLR]

@@ -301,6 +301,10 @@ def translate(pc,w):
             return straight(f'{t}=s->{reg};' if xo==339 else f's->{reg}={t};')
         elif xo==19 and not (w&0x1ff801): # mfcr, not mfocrf
             return straight(f'{t}=s->cr;')
+        elif xo==19 and w&0x100000 and not (w&0x801): # mfocrf: exactly one CR field
+            fxm=(w>>12)&255
+            if not fxm or fxm&(fxm-1):fail('mfocrf requires a single CR field')
+            return straight(f'{t}=s->cr&UINT32_C({15<<(4*(fxm.bit_length()-1))});')
         elif xo==144 and not (w&0x00100801): # mtcrf, not mtocrf
             fxm=(w>>12)&255
             mask=sum(15<<(i*4) for i in range(8) if fxm & (1<<i))

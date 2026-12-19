@@ -48,6 +48,11 @@ static int bridge_dispatch(PpuState *s, void *context) {
         case HB_SC_QUEUE_BIND:
             if(!hb_rsx_queue_bind(tick->queue,s,s->r[3],s->r[4],s->r[5],s->r[6]))return PPU_SYSCALL;
             s->r[3]=0; return PPU_OK;
+        case HB_GCM_CONFIG: case HB_GCM_DISPLAY: case HB_GCM_ACTIVE: case HB_GCM_FLIP:
+            /* No mixed GPU render-target/scanout emulation: a flip requires
+             * CPU-written local pixels and a quiescent queue. */
+            if(s->r[11]==HB_GCM_FLIP && (tick->pending.has_scene || tick->pending.has_clear))return PPU_SYSCALL;
+            return hb_display_call(tick->queue,s,&tick->pending.scanout);
         case HB_GCM_INIT: case HB_GCM_CONTROL: case HB_GCM_TO_OFFSET:
             /* A public getter is a cooperative GPU polling point. */
             if(s->r[11]==HB_GCM_CONTROL && tick->queue->gcm && !consume(tick,s))return PPU_SYSCALL;

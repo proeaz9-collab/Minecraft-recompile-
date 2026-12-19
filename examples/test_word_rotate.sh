@@ -33,4 +33,4 @@ ASM
 "$qemu" "$d/ref.elf" > "$d/cpu.bin"
 test "$(wc -c < "$d/cpu.bin")" -eq "$n"
 cmp "$d/cpu.bin" "$d/aot.bin"
-echo "$((n/16)) full-width register and CR pairs match QEMU for word rotate/mask/insert."
+echo "$((n/16)) full-width register and CR pairs match QEMU for word rotate/mask/insert and one-field CR reads."

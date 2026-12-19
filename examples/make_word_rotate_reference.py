@@ -20,6 +20,13 @@ for op in ('rlwinm','rlwimi','rlwnm'):
             out += [f'{op}{"." if rc else ""} {dest},4,{arg},{mb},{me}',
                     'mfcr 7',f'std {dest},{16*i}(9)',f'std 7,{16*i+8}(9)']
             i+=1
+# The same QEMU oracle checks the compiler's mfocrf (one field) without
+# assuming unspecified fields: compare only the selected nibble and full CR.
+for field in range(8):
+    mask=1<<field
+    out+=['lis 7,0x1234','ori 7,7,0x5678','mtcrf 255,7',f'mfocrf 5,{mask}',
+          f'rlwinm 5,5,0,{28-4*field},{31-4*field}','mfcr 7',f'std 5,{16*i}(9)',f'std 7,{16*i+8}(9)']
+    i+=1
 out+=['mr 3,9','blr','.data','.balign 8','seeds:',
       *(f'.quad 0x{v:016x}' for v in source+[0xda7aba5e10fe1935]),
       '.bss','.balign 8','results:',f'.space {16*i}', '.section .note.GNU-stack,"",@progbits']

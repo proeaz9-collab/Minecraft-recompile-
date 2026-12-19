@@ -69,7 +69,13 @@ jobs:
           bash examples/test_word_rotate.sh
           bash examples/test_ppu_reference.sh rotword
       - name: Run original C through verified upstream PSL1GHT startup, link script, sys_fs and cellGcmSys stubs
-        run: bash examples/test_psl1ght.sh
+        run: HB_SCANOUT_OUTPUT="$RUNNER_TEMP/scanout.elf" bash examples/test_psl1ght.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Original-PSL1GHT-scanout-fixture
+          path: ${{ runner.temp }}/scanout.elf
+          if-no-files-found: error
+          retention-days: 1
       - name: Compare translated scalar floating-point C guest against the PowerPC64 CPU
         run: bash examples/test_fpu_guest.sh
       - name: Compare translated 32- and 64-bit atomics against the PowerPC64 CPU
@@ -107,6 +113,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   ios-scene:
+    needs: compiler-abi
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -118,6 +125,10 @@ jobs:
           DISPATCH_MODEL: ${{ inputs.contributor_model }}
           DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
         run: python3 tools/build_info.py --output build/scene-simulator/build-info.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: Original-PSL1GHT-scanout-fixture
+          path: ${{ runner.temp }}/original-scanout
       - name: Set up Metal compiler and PNG comparison
         run: |
           if ! xcrun --sdk iphonesimulator metal --version; then
@@ -130,6 +141,7 @@ jobs:
         run: |
           export HB_VERIFY_PYTHON="$RUNNER_TEMP/verify-scene/bin/python"
           export HB_BUILD_INFO=build/scene-simulator/build-info.json
+          export HB_SCANOUT_ELF="$RUNNER_TEMP/original-scanout/scanout.elf"
           bash ios/test-scene-simulator.sh
       - uses: actions/upload-artifact@v4
         if: always()

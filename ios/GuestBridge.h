@@ -19,6 +19,7 @@ typedef struct {
     bool menu_activated;
     bool has_scene;
     HBScene scene;
+    HBScanout scanout;
 } HBGuestEffects;
 
 /* Unified touch/controller snapshot, unsigned 8-bit X/Y and press edge. */

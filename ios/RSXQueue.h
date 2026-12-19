@@ -5,12 +5,19 @@
 /* One guest RAM pushbuffer + {PUT, GET, REF}. IO offsets and PPU addresses
  * are distinct. Only a bounded, synchronous single-draw profile is modeled. */
 enum { HB_QUEUE_MIN=64, HB_QUEUE_MAX=16384, HB_QUEUE_WORD_BUDGET=1024 };
+enum { HB_SCAN_W=16, HB_SCAN_H=9, HB_LOCAL_BYTES=65536 };
+#define HB_LOCAL_BASE UINT32_C(0xc0000000)
+typedef struct { bool valid; uint32_t offset,pitch; } HBDisplaySlot;
+typedef struct { bool valid; uint8_t id; uint32_t argb[HB_SCAN_W*HB_SCAN_H]; } HBScanout;
 typedef struct {
-    bool bound,gcm;
+    bool bound,gcm,local_mapped;
+    HBDisplaySlot slots[8]; unsigned active_id; uint64_t flips;
     uint32_t ctrl,base,size,io,get,mem_base,mem_io,mem_size;
     uint64_t drains,wraps,array_frames,vertices_fetched,indexed_frames,indices_fetched;
 } HBRSXQueue;
-enum { HB_GCM_INIT=0x4b00,HB_GCM_CONTROL=0x4b01,HB_GCM_TO_OFFSET=0x4b02 };
+enum { HB_GCM_INIT=0x4b00,HB_GCM_CONTROL=0x4b01,HB_GCM_TO_OFFSET=0x4b02,
+       HB_GCM_CONFIG=0x4b03,HB_GCM_DISPLAY=0x4b04,HB_GCM_FLIP=0x4b05,HB_GCM_ACTIVE=0x4b06 };
+int hb_display_call(HBRSXQueue *q,PpuState *s,HBScanout *image);
 int hb_gcm_call(HBRSXQueue *q,PpuState *s);
 bool hb_rsx_queue_bind(HBRSXQueue *q,PpuState *s,uint64_t ctrl,uint64_t base,uint64_t size,uint64_t io);
 typedef struct { bool has_scene,has_clear; uint32_t argb; HBScene scene; } HBQueueFrame;

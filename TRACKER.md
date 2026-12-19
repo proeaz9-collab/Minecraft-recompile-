@@ -9,8 +9,8 @@ State is based on observed tests, not planned support. The target title is **not
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
-| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only nine functions across three modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
-| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and three bounded GCM setup/control imports and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 arrays with bounded U16/U32 indexing; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
+| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only thirteen functions across three modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
+| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and three bounded GCM setup/control plus four display/config imports, and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 arrays with bounded U16/U32 indexing; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Original scene reads normal pad input via imported sys_io functions; legacy diagnostic guests can also read a snapshot or request an AVAudioEngine PCM beep | Guest-driven CellAudio, additional pad modes/functions and physical device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
@@ -18,7 +18,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 32 PPU regression cases plus 4 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 33 PPU regression cases plus 4 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -286,3 +286,30 @@ Only the first command fragment is modeled: 4 KiB reserved prefix, end at
 one clear/draw per tick. No automatic refill, general VM/IO remaps, display
 buffers/flip scheduling, shaders or ordinary full SDK app compatibility.
 Actual retail-frame and physical-iPhone prerequisites are unchanged.
+
+28. **First display-buffer scanout from real public stubs.** The same CRT,
+linker, and libgcm_sys stubs build a third original C guest. It discovers
+a bounded separate local VRAM region using gcmGetConfiguration, converts two
+pointers to offsets, writes two distinct 16×9 buffers, registers IDs 2 and 5
+at pitches 64 and 128, and flips to each. After each resume the guest queries
+the current display ID. The second pitch's padding is magenta and must not
+appear in the scanout. Linux verifies all 144 guest texels on both frames and
+the final guest return 42. Simulator CI hands off the exact Linux-tested ELF
+with its ordinary startup and imports; tests record ELF digest, app PID, flips,
+IDs, pitch and 576 pixel samples per capture. Check exact Actions status
+before claiming its screenshots. Earlier tests and packaged indexed demo
+are unaffected. Public signatures: [PSL1GHT gcm_sys.h](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/include/rsx/gcm_sys.h).
+
+This program also exposed an actual Clang-generated mfocrf field read.
+The translator accepts a single-field mask only; eight selected fields and
+the unchanged CR are compared with QEMU independently, together with the
+previous 144 rotate/mask cases. Invalid/reserved encodings reject offline.
+
+Bounds: 64 KiB guest-local RAM, eight slots, one linear 16×9 32-bit pixel
+format, and synchronous public-call HLE (not hardware FIFO flip records).
+Abort on pending commands; no vblank, callbacks, tiles, timed scanout, or
+GPU drawing into the registered local surfaces. The two registered buffers
+are guest CPU-written. Nothing was tested on a physical phone or with retail
+code. The same ELF contains no private presentation trap and no retail input.
+Next meaningful graphics dependency: connect a bounded GPU render-target write
+to this scanout path. Separately, no authorized readable Minecraft inputs.

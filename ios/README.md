@@ -189,3 +189,12 @@ Its simulator metadata must include public_gcm=true, an exact end-of-command
 GET and a matching full frame (see the exact run). Older diagnostic guests
 may use the private setup instead; automatic refill and a display driver are
 not implemented.
+
+The scene CI also boots the exact original scanout ELF produced by the
+compiler job. Public display/config imports map a small separate guest-local
+memory and flip between two explicitly registered pixel ranges. The bounded
+HLE snapshots 16×9 actual BE A8R8G8B8 pixels per flip; Metal blits the scaled
+pixels, not a host-generated fixture. The simulator harness holds the guest
+between flip calls to capture each. `scanout-{2,5}.png` and
+`scanout-sequence.json` belong to this third original guest. The triangle
+renderer is not connected to these local-memory display surfaces yet.

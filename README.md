@@ -162,7 +162,7 @@ and [library signatures](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/inclu
 ### Static import profile: read-only files, normal pad input and GCM bootstrap
 
 Use `--bind-homebrew` (or `HB_BIND_HOMEBREW=1` with the iOS build) to
-allow nine known function imports across **sys_fs**, **sys_io** and **cellGcmSys**. The older
+allow thirteen known function imports across **sys_fs**, **sys_io** and **cellGcmSys**. The older
 `--bind-sysfs` switch remains filesystem-only. The pad functions are
 ioPadInit, ioPadGetData and ioPadEnd; the offline PPC thunks call private
 host adapters, **not** purported stock LV2 pad syscall numbers. The iOS scene
@@ -281,3 +281,22 @@ C guest uses no private queue or presentation call. A separate bundled
 indexed guest uses the same three public GCM imports plus a project-specific
 cooperative frame boundary. There is no automatic fragment refill, async
 device, custom GPU shader, or commercial input.
+
+### Public display registration and synchronous framebuffer scanout
+
+A third independently linked original C guest registers two 16×9 A8R8G8B8
+buffers in a separate, 64 KiB guest-local region returned by
+`gcmGetConfiguration`. Their IDs, offsets, pitches and pixels differ. It
+calls `gcmSetDisplayBuffer`, `gcmSetFlip` and
+`gcmGetCurrentDisplayBufferId` through real upstream stubs, resumes after
+each successful flip, validates the observed IDs, then returns 42. Linux
+checks every decoded pixel against an independent expectation. The simulator
+test takes that **same Linux-tested ELF artifact** rather than reconstructing
+the scene, then samples both actual drawables. Its test harness pauses the
+guest between two public flips so it can capture each in turn. No host-side
+test pattern is used for rendering. Run `bash examples/test_psl1ght.sh` and
+`bash ios/test-scene.sh`; screenshots, if the exact CI passes, are in
+`scanout-2.png` and `scanout-5.png`. The regular Cell Valley GPU-draw path
+remains separate. Only CPU-written pixels, linear pitch, the stated size and
+synchronous flips on an empty queue are supported. This does **not** emulate
+queued flip packets, vblank, GPU rendering to local memory, or a game frame.

@@ -58,12 +58,64 @@ int hb_gcm_call(HBRSXQueue *q,PpuState *s){
     case HB_GCM_CONTROL:s->r[3]=q->gcm ? q->ctrl : 0;return PPU_OK;
     case HB_GCM_TO_OFFSET:{
         uint64_t ea=s->r[3],out=s->r[4];
-        if(!q->gcm || ea<q->mem_base || ea-q->mem_base>=q->mem_size || !out ||
+        uint64_t start=q->local_mapped && ea>=HB_LOCAL_BASE && ea-HB_LOCAL_BASE<HB_LOCAL_BYTES ? HB_LOCAL_BASE : q->mem_base;
+        uint32_t limit=start==HB_LOCAL_BASE && q->local_mapped ? HB_LOCAL_BYTES : q->mem_size;
+        if(!q->gcm || ea<start || ea-start>=limit || !out ||
            (out&3) || !ppu_writable(s,out,4)){status=GCM_INVALID;break;}
-        (void)ppu_write(s,out,4,ea-q->mem_base);break;
+        (void)ppu_write(s,out,4,ea-start);break;
     }
     default:return PPU_SYSCALL;
     }
+    s->r[3]=status ? UINT64_C(0xffffffff00000000)|status : 0;
+    return PPU_OK;
+}
+/* Synchronous HLE scanout, not FIFO flip-command emulation. Local memory is
+ * a separate guest region (not the main IO aperture) allocated on config. */
+int hb_display_call(HBRSXQueue *q,PpuState *s,HBScanout *image){
+    if(!q || !s || !image)return PPU_STATE;
+    uint32_t status=GCM_INVALID;
+    if(q->gcm)switch(s->r[11]){
+    case HB_GCM_CONFIG:{
+        uint64_t out=s->r[3];uint8_t cfg[24]={0};
+        if(!out || (out&3) || !span(s,out,sizeof cfg))break;
+        if(!q->local_mapped && ppu_map(s,HB_LOCAL_BASE,HB_LOCAL_BYTES,PPU_R|PPU_W,NULL,0)!=PPU_OK)break;
+        q->local_mapped=true;be(cfg,HB_LOCAL_BASE);be(cfg+4,q->mem_base);
+        be(cfg+8,HB_LOCAL_BYTES);be(cfg+12,q->mem_size);
+        /* Nominal values only. No GPU clock or vblank timing is modeled. */
+        be(cfg+16,650000000u);be(cfg+20,500000000u);
+        if(ppu_store_bytes(s,out,cfg,sizeof cfg)!=PPU_OK)return PPU_MEMORY;
+        status=0;break;
+    }
+    case HB_GCM_DISPLAY:{
+        uint64_t id=s->r[3],off=s->r[4],pitch=s->r[5],w=s->r[6],h=s->r[7];
+        if(!q->local_mapped || id>=8 || w!=HB_SCAN_W || h!=HB_SCAN_H || (off&63) ||
+           off>=HB_LOCAL_BYTES || pitch<w*4 || (pitch&63) || pitch>HB_LOCAL_BYTES ||
+           (h-1)*pitch+w*4>HB_LOCAL_BYTES-off)break;
+        q->slots[id]=(HBDisplaySlot){true,(uint32_t)off,(uint32_t)pitch};status=0;break;
+    }
+    case HB_GCM_ACTIVE:{
+        uint64_t out=s->r[3];
+        if(!out || !ppu_writable(s,out,1) || !q->flips)break;
+        if(ppu_write(s,out,1,q->active_id)!=PPU_OK)return PPU_MEMORY;
+        status=0;break;
+    }
+    case HB_GCM_FLIP:{
+        uint64_t ctx=s->r[3],id=s->r[4],put=0,get=0,current=0;
+        if(ctx!=GCM_STATE || id>=8 || !q->slots[id].valid || !q->local_mapped ||
+           ppu_read(s,q->ctrl,4,&put)!=PPU_OK || ppu_read(s,q->ctrl+4,4,&get)!=PPU_OK ||
+           ppu_read(s,ctx+8,4,&current)!=PPU_OK || current!=(uint64_t)q->mem_base+put ||
+           put!=q->get || get!=put)break;
+        HBDisplaySlot slot=q->slots[id];HBScanout frame={.valid=true,.id=(uint8_t)id};
+        for(unsigned y=0;y<HB_SCAN_H;y++)for(unsigned x=0;x<HB_SCAN_W;x++){
+            uint64_t px;
+            if(ppu_read(s,(uint64_t)HB_LOCAL_BASE+slot.offset+y*slot.pitch+4*x,4,&px)!=PPU_OK)goto done;
+            frame.argb[y*HB_SCAN_W+x]=(uint32_t)px;
+        }
+        *image=frame;q->active_id=(unsigned)id;q->flips++;s->r[3]=0;return PPU_YIELD;
+    }
+    default:return PPU_SYSCALL;
+    }
+done:
     s->r[3]=status ? UINT64_C(0xffffffff00000000)|status : 0;
     return PPU_OK;
 }

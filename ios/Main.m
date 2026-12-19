@@ -31,12 +31,14 @@
     UIImageView *_softwareCanvas;
     NSString *_sceneMarker;
     uint64_t _sequenceLeft;
+    unsigned _firstDisplayID; BOOL _isScanoutProbe,_advanceScanout;
 #endif
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _scenePipeline;
     id<MTLTexture> _sceneDepth;
     id<MTLDepthStencilState> _depthOff,_lessRead,_lessWrite;
     HBScene _scene;
+    HBScanout _scanout;
     BOOL _showScene,_isDepthProbe;
     AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
     HBPointer _pointer; uint64_t _result;
@@ -50,6 +52,9 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+#if TARGET_OS_SIMULATOR
+    _isScanoutProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-scanout-test"];
+#endif
     _isDepthProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-depth-test"];
     self.view.backgroundColor=[UIColor colorWithRed:.035 green:.045 blue:.07 alpha:1];
     _status=[UILabel new]; _guide=[UILabel new];
@@ -150,7 +155,8 @@
     if ([args containsObject:@"--hb-scene-sequence"]) {
         hb_touch(&_pointer,.05f,.5f);
         [self runGuestActivated:NO];
-        _sequenceLeft=_result;
+        _sequenceLeft=_isScanoutProbe ? _machine.queue.flips : _result;
+        _firstDisplayID=_scanout.id;
         _sceneMarker=[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-pan-right"];
     }
     if ([args containsObject:@"--hb-scene-left"] || [args containsObject:@"--hb-scene-right"]) {
@@ -190,6 +196,11 @@
     [self runGuestActivated:began];
 }
 - (void)runGuestActivated:(BOOL)activated {
+#if TARGET_OS_SIMULATOR
+    /* The screenshot harness holds the yielded FIRST real guest buffer until
+     * requested, then allows exactly one public flip to complete. */
+    if(_isScanoutProbe && _scanout.valid && !_advanceScanout)return;
+#endif
     uint32_t input=hb_guest_input(_pointer.x,_pointer.y,activated);
     if (_ranInput && !activated && _lastInput==input && !_machine.guest.opened) return;
     _ranInput=YES; _lastInput=input&UINT32_C(0x0000ffff);
@@ -201,6 +212,11 @@
     if (effects.has_clear) _clearARGB=effects.argb;
     _showMenu=effects.has_menu;
     _showScene=effects.has_scene;
+    _scanout=effects.scanout;
+    if(_scanout.valid){
+        _status.text=[NSString stringWithFormat:@"GCM SCANOUT · guest buffer %u",(unsigned)_scanout.id];
+        _guide.text=@"Original guest-written local framebuffer.";
+    }
     if (_showScene) {
         _scene=effects.scene;
         _status.text=_isDepthProbe ? (_scene.depth_test ? @"DEPTH TEST · LESS enabled" : @"DEPTH TEST · disabled")
@@ -248,16 +264,21 @@
         pad.leftThumbstick.yAxis.value,pad.buttonA.isPressed,dt);
 #if TARGET_OS_SIMULATOR
     BOOL verifyPan=_sceneMarker && [NSFileManager.defaultManager fileExistsAtPath:_sceneMarker];
+    _advanceScanout=_isScanoutProbe && verifyPan;
     if (verifyPan) hb_touch(&_pointer,.95f,.5f);
 #endif
     [self runGuestActivated:activated];
 #if TARGET_OS_SIMULATOR
+    _advanceScanout=NO;
     if (verifyPan) {
         _sceneMarker=nil;
         NSDictionary *proof=@{@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
                               @"queue_drains":@(_machine.queue.drains),@"queue_wraps":@(_machine.queue.wraps),
                               @"array_frames":@(_machine.queue.array_frames),@"vertices_fetched":@(_machine.queue.vertices_fetched),
                               @"indexed_frames":@(_machine.queue.indexed_frames),@"indices_fetched":@(_machine.queue.indices_fetched),
+                              @"first_display_id":@(_firstDisplayID),@"display_id":@(_scanout.id),
+                              @"display_flips":@(_machine.queue.flips),@"scanout_valid":@(_scanout.valid),
+                              @"display_pitch":@(_machine.queue.slots[_scanout.id].pitch),
                               @"public_gcm":@(_machine.queue.gcm),@"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
         NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
         [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-proof.json"] atomically:YES];
@@ -274,7 +295,15 @@
     id<MTLBuffer> stage=[view.device newBufferWithLength:length options:MTLResourceStorageModeShared];
     uint32_t argb=_clearARGB;
     if (!stage) return;
-    BOOL rendered=_showMenu ? hb_menu_frame(&_menu,argb,stage.contents,stage.length)
+    BOOL rendered;
+    if(_scanout.valid){
+        uint32_t *dst=(uint32_t *)stage.contents;
+        /* Integer nearest-neighbor expansion of the guest's BE A8R8G8B8,
+         * previously decoded to native uint32. On iOS this stores BGRA. */
+        for(unsigned y=0;y<HB_HEIGHT;y++)for(unsigned x=0;x<HB_WIDTH;x++)
+            dst[y*HB_WIDTH+x]=_scanout.argb[(y*HB_SCAN_H/HB_HEIGHT)*HB_SCAN_W+x*HB_SCAN_W/HB_WIDTH];
+        rendered=YES;
+    }else rendered=_showMenu ? hb_menu_frame(&_menu,argb,stage.contents,stage.length)
                            : hb_frame(&_pointer,_result,stage.contents,stage.length);
     if (!rendered) return;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
@@ -286,10 +315,10 @@
         ((argb>>8)&255)/255.,(argb&255)/255.,(argb>>24)/255.);
     id<MTLRenderCommandEncoder> render=[cmd renderCommandEncoderWithDescriptor:rp]; [render endEncoding];
     id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
-    NSUInteger x=_showMenu ? 0 : (NSUInteger)(_pointer.x*(HB_WIDTH-1))/64*64;
-    NSUInteger y=_showMenu ? HB_MENU_TOP : (NSUInteger)(_pointer.y*(HB_HEIGHT-1))/16*16;
-    NSUInteger width=_showMenu ? HB_WIDTH : 64;
-    NSUInteger height=_showMenu ? HB_HEIGHT-HB_MENU_TOP : 16;
+    NSUInteger x=(_scanout.valid || _showMenu) ? 0 : (NSUInteger)(_pointer.x*(HB_WIDTH-1))/64*64;
+    NSUInteger y=_scanout.valid ? 0 : _showMenu ? HB_MENU_TOP : (NSUInteger)(_pointer.y*(HB_HEIGHT-1))/16*16;
+    NSUInteger width=(_scanout.valid || _showMenu) ? HB_WIDTH : 64;
+    NSUInteger height=_scanout.valid ? HB_HEIGHT : _showMenu ? HB_HEIGHT-HB_MENU_TOP : 16;
     [blit copyFromBuffer:stage sourceOffset:(y*HB_WIDTH+x)*4 sourceBytesPerRow:HB_WIDTH*4
      sourceBytesPerImage:0 sourceSize:MTLSizeMake(width,height,1) toTexture:drawable.texture destinationSlice:0
         destinationLevel:0 destinationOrigin:MTLOriginMake(x,y,0)];

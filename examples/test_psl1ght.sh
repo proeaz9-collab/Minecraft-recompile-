@@ -42,3 +42,17 @@ python3 -B "$root/tools/ppu_aot.py" scene.elf --entry-format opd32 --bind-homebr
     scene.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_gcm_probe.c" -lm -o gcm_guest
 ./gcm_guest
+
+# A third ordinary ELF uses precisely the same upstream stubs to scan out
+# CPU-written local pixels, with no game assets, custom presentation or JIT.
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -S "$root/examples/psl1ght_scanout_guest.c" -o scanout.s
+"$as" -a64 scanout.s -o scanout.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o scanout.o gcm.o meta.o -o scanout.elf
+./postlink scanout.elf
+python3 -B "$root/tools/ppu_aot.py" scanout.elf --entry-format opd32 --bind-homebrew -o scanout.c
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+    scanout.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_scanout_probe.c" -lm -o scanout
+./scanout
+if [[ -n "${HB_SCANOUT_OUTPUT:-}" ]]; then cp scanout.elf "$HB_SCANOUT_OUTPUT";fi
