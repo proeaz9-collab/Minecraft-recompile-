@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
 from make_demo import fixture
+from scene_imports import tables,sectioned
 
 PALETTE = {
     "sun":0xfff9cd83, "far":0xff5e5382, "farbright":0xff886e96,
@@ -75,11 +76,13 @@ def scene_asset(corrupt=False):
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False):
     vertices=mesh()
     packet=scene_asset(corrupt)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
     sc=0x44000002
+    if imports and not external:raise ValueError('import demo needs its separate asset')
+    table=None
     body=[
         # Allocate a 64 KiB guest page using the stock sys_memory_allocate ABI.
         # [sp+64] holds the returned 32-bit address. Stop on any guest error.
@@ -95,14 +98,22 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False)
         # must arrive from the bundle through the guest read-only file ABI.
         data=clear+b"/app_home/cell-valley.mesh\0"
         clear_off=0
+        if imports:data,slots,table=tables(data)
+        def fs(n):
+            if not imports:return [li(11,n),sc]
+            off=slots+4*{801:0,802:1,804:2}[n]
+            # Invoke the loader-bound descriptor through its import slot.
+            # Save/restore caller LR and TOC; BL via CTR returns to the next word.
+            return [x(22,8,0,339),d(14,23,2,0),d(32,12,10,off),d(32,0,12,0),
+                    d(32,2,12,4),x(0,9,0,467),0x4e800421,d(14,2,23,0),x(22,8,0,467)]
         # Keep the immutable mesh at heap+0x6000; the draw buffer remains at heap+0.
         # Open arguments occupy r3..r8, so recover the heap base after open.
         check=[d(11,0,3,0),0x4c820020]
         body += [d(14,3,10,len(clear)),li(4,0),d(14,5,1,72),li(6,0),li(7,0),li(8,0),
-                 li(11,801),sc,*check,d(32,8,1,64),d(14,14,8,0x6000),
-                 d(32,3,1,72),d(14,4,14,0),li(5,len(packet)),d(14,6,1,80),li(11,802),sc,*check,
+                 *fs(801),*check,d(32,8,1,64),d(14,14,8,0x6000),
+                 d(32,3,1,72),d(14,4,14,0),li(5,len(packet)),d(14,6,1,80),*fs(802),*check,
                  d(58,3,1,80),d(11,0,3,len(packet)),0x4c820020,
-                 d(32,3,1,72),li(11,804),sc,*check]
+                 d(32,3,1,72),*fs(804),*check]
         source=14
     frame_pc=len(body)
     body += [
@@ -151,8 +162,8 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False)
         descriptor=0x20000+len(data)
         raw=bytearray(fixture(body,data+struct.pack(">II",0x10000,0x20000)))
         struct.pack_into(">Q",raw,24,descriptor)
-        return bytes(raw)
-    return fixture(body,data)
+    else:raw=fixture(body,data)
+    return sectioned(raw,table) if imports else bytes(raw)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
@@ -162,5 +173,6 @@ if __name__=="__main__":
     p.add_argument("--asset",type=Path,help="emit separate bundled stock-FS mesh, never a fallback inside ELF")
     p.add_argument("--fifo",action="store_true",help="emit standard RSX immediate triangle method words")
     p.add_argument("--opd32",action="store_true",help="use a compact PPU-style entry descriptor")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32))
+    p.add_argument("--imports",action="store_true",help="use ordinary sys_fs import slots instead of direct fs syscalls")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports))
     if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))

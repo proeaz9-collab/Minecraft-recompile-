@@ -62,6 +62,8 @@ jobs:
         run: bash examples/test_compiled_guest.sh
       - name: Compare independent compact-descriptor guest with PowerPC CPU reference
         run: bash examples/test_opd32.sh
+      - name: Link ordinary sectioned sys_fs guest against immutable assets
+        run: bash examples/test_imports.sh
       - name: Compare translated scalar floating-point C guest against the PowerPC64 CPU
         run: bash examples/test_fpu_guest.sh
       - name: Compare translated 32- and 64-bit atomics against the PowerPC64 CPU

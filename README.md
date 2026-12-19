@@ -132,3 +132,29 @@ To package a custom static readable ELF on macOS with Xcode, use:
 The addresses in that variable must be known descriptors for **your** input;
 omit it when there are none. This loads an entry ABI, not a complete PS3
 process environment.
+
+### Original homebrew sys_fs import profile
+
+With `--bind-sysfs`, the offline translator reads the ELF's named
+`.lib.stub` section (44-byte function-import records) and resolves the three
+supported public `sys_fs` file NIDs: open, read and close. Known writable
+four-byte import slots in the loader's private image receive compact
+descriptors pointing at tiny statically translated PPC adapters. The input
+file is never rewritten. Open's five-argument library call is adapted to
+the six-argument read-only LV2 service; read and close share their argument
+layouts. The backend only sees the machine's explicitly mounted immutable
+buffers. There is no host path resolution, arbitrary module loading or runtime
+code generation. Granting access to the filesystem of the computer is **not**
+part of this ABI.
+
+Run `bash examples/test_imports.sh` to assemble an original program whose
+only file operations go through its sectioned import table and compare four
+observable asset cases. Build a custom supported ELF with
+`HB_BIND_SYSFS=1` in addition to the appropriate entry options. The shipped
+scene uses this path to read its own bundle mesh. Valid dynamic PRXs, variable
+and TLS imports, stripped import-table discovery, other library versions and
+other NIDs are outside this profile. Unknown modules and operations fail
+offline rather than silently succeeding. Format references:
+[PSL1GHT's stub record](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/common/libexport.c),
+[public sys_fs identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysfs/exports.h),
+and [library signatures](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h).

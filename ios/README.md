@@ -147,3 +147,7 @@ per triangle batch. Legacy diagnostic packets remain usable.
 
 Public wire references: [PSL1GHT register constants](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
 and [immediate attribute writers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
+
+The current iOS scene binds three public sys_fs library imports from its
+ordinary ELF table using `--bind-sysfs`; guest calls then reach the same
+read-only asset backend. Earlier explicit-syscall fixtures are still tested.

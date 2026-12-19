@@ -9,7 +9,7 @@ State is based on observed tests, not planned support. The target title is **not
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
-| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; standalone big-endian digital/analog CellPad report encoder | Guest module/PRX imports, threads, synchronization, general filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
+| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; standalone big-endian digital/analog CellPad report encoder | General module/PRX imports (three sys_fs functions supported offline), threads, synchronization, general filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
 | RSX to Metal | Validated guest clear packets, private diagnostic triangles and a bounded stock-method immediate triangle subset; guest transforms camera positions before real Metal rendering via precompiled shaders | Stock RSX FIFO/MMIO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Private synthetic guest ABI can read a touch or controller sample and request an AVAudioEngine PCM beep | Guest-driven CellAudio, controller imports and end-to-end device verification |
@@ -18,7 +18,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 30 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 30 PPU regression cases plus 3 import-table and 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -90,3 +90,14 @@ also passed all five jobs. On the FIFO revision, the downloaded simulator
 artifact matched 12,274 geometry samples per frame at two camera positions;
 the persistent guest counter went from 2 to 334 in one simulator process.
 These captures show only Cell Valley, never Minecraft or physical hardware.
+
+19. Explicit static binding for the three ordinary sys_fs open/read/close
+function imports in a sectioned, readable, homebrew PowerPC ELF. An original
+GNU-as fixture calls through bound descriptors (contains no direct sc), reads
+twice via a persistent descriptor, and returns a value determined by mounted
+bytes; other asset contents, a short file and no file are distinguished.
+The iOS scene now uses the same metadata/descriptor route to its bundled mesh.
+Malformed metadata and unknown NIDs/modules reject at translation time. This
+does not load full PRX modules, perform general relocations or establish title
+compatibility. A practical next step is expanding tested single-module HLE
+or replacing the private GPU submission with a bounded mapped command queue.

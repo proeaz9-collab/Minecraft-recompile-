@@ -15,13 +15,15 @@ if [[ -n "${HB_BUILD_INFO:-}" ]]; then
 fi
 elf="${HB_ELF:-$tmp/demo.elf}"
 entry_format="${HB_ENTRY_FORMAT:-auto}"
+bind_sysfs="${HB_BIND_SYSFS:-0}"
 if [[ -z "${HB_ELF:-}" ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
-    python3 -B ios/make_scene_demo.py "$elf" --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
-    entry_format=opd32
+    python3 -B ios/make_scene_demo.py "$elf" --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
+    entry_format=opd32; bind_sysfs=1
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
 translate_options=(--entry-format "$entry_format")
+if [[ "$bind_sysfs" == 1 ]]; then translate_options+=(--bind-sysfs); fi
 # Space-separated known numeric descriptor addresses; no command evaluation.
 if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     read -r -a roots <<< "$HB_OPD32_ROOTS"
