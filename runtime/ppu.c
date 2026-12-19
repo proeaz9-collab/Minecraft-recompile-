@@ -16,7 +16,7 @@ int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t
   return PPU_OK;
 }
 void ppu_drop(PpuState *s){
-  if(s){while(s->count)free(s->regions[--s->count].bytes);}
+  if(s){s->reservation_width=0;while(s->count)free(s->regions[--s->count].bytes);}
 }
 static uint8_t *locate(PpuState *s,uint64_t ea,unsigned n,unsigned access) {
   if(!s||ea>UINT32_MAX||(n!=1&&n!=2&&n!=4&&n!=8)) return NULL;
@@ -35,6 +35,34 @@ int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
 }
 int ppu_write(PpuState *s,uint64_t ea,unsigned n,uint64_t v) {
   uint8_t *p=locate(s,ea,n,PPU_W); if(!p)return PPU_MEMORY;
+  ppu_invalidate_reservation(s,ea,n);
   for(unsigned i=n;i;i--){p[i-1]=(uint8_t)v;v>>=8;}
+  return PPU_OK;
+}
+
+void ppu_invalidate_reservation(PpuState *s,uint64_t address,size_t size) {
+  if(!s||!s->reservation_width||!size)return;
+  const uint64_t base=(uint64_t)(s->reservation_address & ~UINT32_C(127));
+  if(address<base+128 && (address>=base || size>base-address))
+    s->reservation_width=0;
+}
+int ppu_load_reserve(PpuState *s,uint64_t address,unsigned width,uint64_t *value) {
+  if(!s)return PPU_MEMORY;
+  s->reservation_width=0;
+  if((width!=4&&width!=8)||(address&(width-1))||ppu_read(s,address,width,value))
+    return PPU_MEMORY;
+  s->reservation_address=(uint32_t)address;
+  s->reservation_width=width;
+  return PPU_OK;
+}
+int ppu_store_conditional(PpuState *s,uint64_t address,unsigned width,uint64_t value) {
+  if(!s)return PPU_MEMORY;
+  const int match=s->reservation_width==width && s->reservation_address==address;
+  s->reservation_width=0;
+  if((width!=4&&width!=8)||(address&(width-1))||!locate(s,address,width,PPU_W))
+    return PPU_MEMORY;
+  if(match && ppu_write(s,address,width,value)!=PPU_OK)return PPU_MEMORY;
+  uint32_t cr0=(match?2u:0u)|(uint32_t)((s->xer>>31)&1u);
+  s->cr=(s->cr&UINT32_C(0x0fffffff))|(cr0<<28);
   return PPU_OK;
 }

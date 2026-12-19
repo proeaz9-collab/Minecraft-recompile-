@@ -179,6 +179,23 @@ static void test_dma_round_trip(void) {
     spu_attach_ppu(&s,NULL);
     assert(dma(0x40,a,0x1000,64,0)==SPU_BAD_DMA);
 }
+static void test_dma_invalidates_ppu_reservation(void) {
+    PpuState ppu={0};
+    uint64_t value;
+    assert(ppu_map(&ppu,0x2000,256,PPU_R|PPU_W,NULL,0)==PPU_OK);
+    spu_reset(&s);
+    spu_attach_ppu(&s,&ppu);
+    assert(ppu_load_reserve(&ppu,0x2000,4,&value)==PPU_OK);
+    assert(dma(0x40,0,0x2000,16,1)==SPU_CONTINUE); /* GET is not a write */
+    assert(ppu.reservation_width==4);
+    assert(dma(0x20,0,0x20f0,16,1)==SPU_CONTINUE); /* other line */
+    assert(ppu.reservation_width==4);
+    assert(dma(0x20,0,0x2000,16,1)==SPU_CONTINUE);
+    assert(ppu.reservation_width==0);
+    assert(ppu_store_conditional(&ppu,0x2000,4,42)==PPU_OK);
+    assert((ppu.cr>>28)==0 && ppu_read(&ppu,0x2000,4,&value)==PPU_OK && value==0);
+    ppu_drop(&ppu);
+}
 static void test_dma_rejects(void) {
     PpuState ppu = {0};
     uint8_t fill[32];
@@ -258,7 +275,8 @@ static void test_dma_tag_channels(void) {
 int main(void) {
     test_mailbox_program(); test_count_and_fifo(); test_ls(); test_vector();
     test_control(); test_lv2(); test_pad();
-    test_dma_round_trip(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
-    puts("cell: 11 SPU/MFC/LV2/CellPad test groups passed");
+    test_dma_round_trip();
+    test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
+    puts("cell: 12 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

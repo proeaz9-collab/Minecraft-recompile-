@@ -10,8 +10,11 @@ static uint8_t *resolve(void *context, uint64_t ea, size_t size, bool put) {
     for (unsigned i = 0; i < ppu->count; i++) {
         PpuRegion *r = &ppu->regions[i];
         if (r->bytes && (r->flags & access) && ea >= r->base &&
-            ea + size <= (uint64_t)r->base + r->size)
+            ea + size <= (uint64_t)r->base + r->size) {
+            /* This adapter is used only for immediate cooperative transfers. */
+            if (put) ppu_invalidate_reservation(ppu, ea, size);
             return r->bytes + (size_t)(ea - r->base);
+        }
     }
     return NULL;
 }

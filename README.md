@@ -91,3 +91,14 @@ With Clang, GNU PowerPC64 binutils and QEMU user-mode, run
 `bash examples/test_fpu_guest.sh`. The ordinary C fixture is compiled to
 a genuine big-endian PowerPC64 ELF. The translated run and the original
 instructions run through the independent PowerPC64 CPU both return 42.
+
+### Cooperative PPU atomics
+
+Readable homebrew can use 32- and 64-bit load-reserve/store-conditional
+operations, including compiler-produced fetch-add and compare-exchange loops.
+Regular stores and SPU DMA PUTs touching the same 128-byte reservation line
+invalidate it. The model is deliberately single-PPE and cooperative; it is not
+a concurrent guest scheduler or cross-thread memory model. Storage barriers
+preserve the already-serial guest execution order in this profile.
+`bash examples/test_ppu_reference.sh atomics` verifies compiler-generated
+success and failure cases against an independent QEMU PowerPC64 execution.

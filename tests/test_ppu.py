@@ -174,6 +174,27 @@ class PpuTests(unittest.TestCase):
         insn=[d(15,4,0,2),d(48,1,4,0), (63<<26)|(1<<21)|(1<<11)|(40<<1),
               d(53,1,4,4),d(32,3,4,0),BLR]
         self.assertEqual(self.run_guest(fixture(insn,struct.pack('>f',0.0))),(0,0x80000000))
+    def test_reserve_store_and_barriers(self):
+        # A real single-PPE LL/SC loop, including full and lightweight sync.
+        addr=d(15,4,0,2)
+        for width,loadop,storeop,resultop in ((4,20,150,32),(8,84,214,58)):
+            with self.subTest(width=width):
+                words=[addr,0x7c0004ac,xo(3,0,4,loadop),d(14,3,3,1),
+                       xo(3,0,4,storeop,1),0x4082fff4,0x4c00012c,0x7c2004ac,
+                       d(resultop,3,4,0),BLR]
+                self.assertEqual(self.run_guest(fixture(words,(41).to_bytes(width,'big'))),(0,42))
+    def test_reserve_invalidated_only_on_same_granule(self):
+        # Use the pre-mapped stack to touch an address 128 bytes away.
+        root=[d(14,4,1,0),xo(3,0,4,20),d(14,3,0,42)]
+        finish=[xo(3,0,4,150,1),d(32,3,4,0),BLR]
+        self.assertEqual(self.run_guest(fixture(root+[d(36,3,4,4)]+finish)),(0,0))
+        self.assertEqual(self.run_guest(fixture(root+[d(36,3,4,128)]+finish)),(0,42))
+    def test_store_conditional_clears_reservation_and_checks_alignment(self):
+        initial=[d(15,4,0,2),xo(3,0,4,20),d(14,3,0,42),xo(3,0,4,150,1)]
+        stale=[d(14,3,0,3),xo(3,0,4,150,1),d(32,3,4,0),BLR]
+        self.assertEqual(self.run_guest(fixture(initial+stale)),(0,42))
+        unaligned=[d(14,4,4,1),xo(3,0,4,150,1),BLR]
+        self.assertEqual(self.run_guest(fixture(initial+unaligned))[0],3)
     def test_real_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             elf=Path(tmp)/'demo.elf'; c=Path(tmp)/'demo.c'

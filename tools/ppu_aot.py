@@ -217,6 +217,12 @@ def translate(pc,w):
     if op==31:
         xo=(w>>1)&1023
         xo9=xo&511
+        if w in (0x7c0004ac,0x7c2004ac,0x7c0006ac):
+            return straight('/* serial, single-PPE memory model */')
+        if xo in (20,84) and not rc:
+            return straight(f'if(ppu_load_reserve(s,{z}+{b},{4 if xo==20 else 8},&{t}))return PPU_MEMORY;')
+        if xo in (150,214) and rc:
+            return straight(f'if(ppu_store_conditional(s,{z}+{b},{4 if xo==150 else 8},{t}))return PPU_MEMORY;')
         if xo in FP_X_MEMORY and not rc:
             return fp_memory(*FP_X_MEMORY[xo],f'{z}+{b}')
         if xo==983 and not rc:
@@ -276,6 +282,8 @@ def translate(pc,w):
         form=DS_MEMORY.get((op,w&3))
         if form is None:fail('unsupported DS subopcode')
         return memory(form,f'{z}+{u64(signed(imm&~3,16))}')
+    if w==0x4c00012c:
+        return straight('/* ordering is already serial in the homebrew runtime */')
     if op in (16,18,19):
         link=f's->lr={u64(fall)};' if rc else ''
         if op not in (16,18):
