@@ -56,7 +56,8 @@
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
     HBGuestMachine _machine;
-    NSData *_bundleMesh,*_bundleMarker,*_texturePack,*_textureWorker;
+    NSData *_bundleMesh,*_bundleMarker,*_texturePack,*_textureWorker,*_vmxFrameResource;
+    BOOL _vmxFrameDemo;
     BOOL _spuTextureDemo,_alphaDemo,_spuTextureFailed; unsigned _spuTextureStep;
     NSString *_alphaEvidenceDir,*_alphaRun,*_alphaGuestHash;
     CFTimeInterval _last;
@@ -96,6 +97,20 @@
     if(meshURL) {
         _bundleMesh=[NSData dataWithContentsOfURL:meshURL];
         if(_bundleMesh) cell_fs_mount(&_machine.files,"/app_home/cell-valley.mesh",_bundleMesh.bytes,_bundleMesh.length);
+    }
+    NSURL *vmxManifest=[NSBundle.mainBundle URLForResource:@"vmx-frame-manifest" withExtension:@"json"];
+    if (vmxManifest) {
+        NSData *manifest=[NSData dataWithContentsOfURL:vmxManifest];
+        id info=manifest ? [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL] : nil;
+        NSURL *resource=[NSBundle.mainBundle URLForResource:@"vmx-frame" withExtension:@"rgba"];
+        _vmxFrameResource=resource ? [NSData dataWithContentsOfURL:resource] : nil;
+        if (![info isKindOfClass:NSDictionary.class] ||
+            ![info[@"profile"] isEqual:@"original-psl1ght-vmx-frame"] ||
+            _vmxFrameResource.length!=64 ||
+            !cell_fs_mount(&_machine.files,"/app_home/vmx-frame.rgba",_vmxFrameResource.bytes,_vmxFrameResource.length)) {
+            _status.text=@"Invalid original VMX strip resource";return;
+        }
+        _vmxFrameDemo=YES;
     }
     NSURL *markerURL=[NSBundle.mainBundle URLForResource:@"marker" withExtension:@"rgb"];
     if (markerURL) {
@@ -153,7 +168,8 @@
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
 #if TARGET_OS_SIMULATOR
-    if (!dev || [NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-software"]) {
+    if (_vmxFrameDemo && !dev) { _status.text=@"VMX frame needs a Metal device";return; }
+    if (!_vmxFrameDemo && (!dev || [NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-software"])) {
         _guide.text=@"Simulator software display. Tap a row to activate.";
         _softwareCanvas=[[UIImageView alloc] initWithFrame:CGRectZero];
         _softwareCanvas.userInteractionEnabled=YES;
@@ -434,7 +450,7 @@
     [self runGuestActivated:began];
 }
 - (void)runGuestActivated:(BOOL)activated {
-    if (_spuTextureDemo || _alphaDemo) return;
+    if (_spuTextureDemo || _alphaDemo || (_vmxFrameDemo && _scanout.valid)) return;
 #if TARGET_OS_SIMULATOR
     /* Hold the actual current guest buffer until its numbered marker exists.
      * Each marker advances at most one public flip in this process. */

@@ -1,8 +1,8 @@
 /* Original VMX strip filter. Four RGBA pixels per vector; the alpha lane
  * is kept from the first strip. No game data, OS services or VSX. */
-#include <altivec.h>
+#include "vmx_rgba_filter.h"
 typedef unsigned char u8;
-typedef vector unsigned char Strip;
+typedef HBVmxStrip Strip;
 #ifdef HB_VMX_RESOURCE
 extern int sysFsOpen(const char *,int,int *,void *,unsigned long);
 extern int sysFsRead(int,void *,unsigned long,unsigned long *);
@@ -28,19 +28,10 @@ static _Alignas(16) const u8 second[2][16]={
     {20,8,11,4,22,17,3,15,25,16,33,55,28,45,3,39}
 };
 #endif
-static _Alignas(16) const u8 alpha[16]=
-    {0,0,0,255,0,0,0,255,0,0,0,255,0,0,0,255};
 static _Alignas(16) const u8 brush[16]=
     {0xff,0x07,0x33,0x00,0x0f,0x81,0x40,0xfa,0x88,0x11,0xcc,0xf0,0x69,0xe3,0x52,0xaa};
 static _Alignas(16) volatile u8 dest[48],status_bytes[16],blend_out[16];
 
-static __attribute__((noinline)) void filter(u8 *out,const u8 *a,const u8 *b){
-    /* Unaligned effective addresses must select their containing 16-byte blocks. */
-    Strip va=vec_ld(5,a),vb=vec_ld(11,b);
-    Strip high=vec_adds(va,vb),low=vec_subs(va,vb);
-    Strip color=vec_avg(high,low);
-    vec_st(vec_sel(color,va,vec_ld(3,alpha)),7,out);
-}
 static int paint_mask(void){
     const Strip a=vec_ld(0,first[0]),b=vec_ld(0,second[0]),mask=vec_ld(0,brush);
     Strip result;
@@ -75,12 +66,12 @@ unsigned long guest_entry(void){
     const Strip zero={0};
     vec_mtvscr(zero);
     if(saturated())return 1;
-    filter((u8 *)dest+16,first[0],second[0]);
+    hb_vmx_filter((u8 *)dest+16,first[0],second[0]);
     if(!saturated() || !compare(0))return 2;
-    filter((u8 *)dest+16,first[1],second[1]);
+    hb_vmx_filter((u8 *)dest+16,first[1],second[1]);
     if(!saturated() || !compare(1))return 3; /* SAT is sticky */
     vec_mtvscr(zero);
-    filter((u8 *)dest+16,first[1],second[1]);
+    hb_vmx_filter((u8 *)dest+16,first[1],second[1]);
     if(saturated() || !compare(1))return 4;
     if(!paint_mask() || saturated())return 7;
 #ifdef HB_VMX_RESOURCE

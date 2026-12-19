@@ -284,6 +284,44 @@ overrides. Set `HB_NUMERIC_SCANOUT_OUTPUT` to an existing absolute directory
 to retain the original ELF and raw big-endian ARGB frames. No Apple build,
 Simulator screenshot, physical device or commercial game is tested here.
 
+### VMX strip filter to an iOS frame
+
+This original PSL1GHT ELF reads exactly 64 original RGBA bytes through
+`sys_fs`, runs the same VMX kernel as the standalone strip diagnostic,
+and flips one 16×9 ARGB buffer through public GCM. The app mounts the
+immutable bundled bytes and holds that first completed flip. The package
+contains only native code and the selected resource, not the PPC ELF.
+
+Build the inputs once with the Linux PowerPC toolchain:
+
+```bash
+bash examples/build_psl1ght_vmx_frame.sh build/vmx-frame-inputs
+HB_VMX_FRAME_INPUT_DIR="$PWD/build/vmx-frame-inputs/day" \
+  bash ios/test-vmx-frame-preparation.sh build/vmx-portable-day
+HB_VMX_FRAME_INPUT_DIR="$PWD/build/vmx-frame-inputs/night" \
+  bash ios/test-vmx-frame-preparation.sh build/vmx-portable-night
+```
+
+Portable verification uses the exact C and bytes staged by the iOS build,
+executes the public flip and compares every pixel with a scalar oracle.
+The same ELF with a changed resource must produce a different frame.
+Missing and short assets must exit without a flip. Neither run builds or
+runs an Apple binary.
+
+On Apple-silicon macOS with Xcode, an iPhone Simulator runtime and Pillow,
+copy one original input directory from Linux and run:
+
+```bash
+HB_VMX_FRAME_INPUT_DIR=/absolute/path/to/day \
+  bash ios/test-vmx-frame-simulator.sh build/vmx-sim-day
+```
+
+Use a fresh output directory and repeat with the `night` resource to check
+that the actual Simulator screenshot changes. The script checks the
+installed manifest/resource and samples every expected texel in the
+freshly launched app. An actual run is still required; the portable output
+is not a Simulator screenshot or a physical iPhone test.
+
 ### Alpha cutouts: portable check, iPhone Simulator, and physical iPhone
 
 Build the original fixture with `examples/test_psl1ght.sh` and

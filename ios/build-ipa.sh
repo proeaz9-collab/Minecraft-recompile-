@@ -25,6 +25,21 @@ alpha_source="${HB_ALPHA_INPUT_ELF:-}"
 alpha_prepare="${HB_ALPHA_PREPARE_ONLY:-0}"
 scanout_source="${HB_SCANOUT_INPUT_ELF:-}"
 scanout_prepare="${HB_SCANOUT_PREPARE_ONLY:-0}"
+vmx_source="${HB_VMX_FRAME_INPUT_DIR:-}"
+vmx_prepare="${HB_VMX_FRAME_PREPARE_ONLY:-0}"
+if [[ "$vmx_prepare" == 1 && -z "$vmx_source" ]];then
+    echo 'HB_VMX_FRAME_PREPARE_ONLY requires HB_VMX_FRAME_INPUT_DIR' >&2;exit 2
+fi
+if [[ -n "$vmx_source" ]];then
+    if [[ -n "${HB_ELF:-}${HB_OPD32_ROOTS:-}${HB_ENTRY_FORMAT:-}$texture_source$alpha_source$scanout_source" ||
+          "$spu_demo" == 1 || "$spu_prepare" == 1 || "$texture_prepare" == 1 || "$alpha_prepare" == 1 ||
+          "$scanout_prepare" == 1 || "${HB_SCENE_DEMO:-0}" == 1 || "${HB_MARKER_DEMO:-0}" == 1 ||
+          "${HB_MARKER_PREPARE_ONLY:-0}" == 1 || "${HB_STATIC_TLS:-0}" == 1 || "$bind_sysfs" == 1 ]];then
+        echo 'VMX frame requires its own original ELF and strip resource.' >&2;exit 2
+    fi
+    elf="$tmp/vmx-frame.elf"; entry_format=opd32; bind_homebrew=1
+    python3 -B ios/vmx_frame_assets.py prepare "$vmx_source" "$tmp" "$app"
+fi
 if [[ "$scanout_prepare" == 1 && -z "$scanout_source" ]];then
     echo 'HB_SCANOUT_PREPARE_ONLY requires HB_SCANOUT_INPUT_ELF' >&2;exit 2
 fi
@@ -86,7 +101,7 @@ if [[ "$marker_demo" == 1 ]];then
     entry_format=opd32;bind_homebrew=1
     python3 -B ios/marker_assets.py "$elf" "$app"
 fi
-if [[ -z "${HB_ELF:-}$texture_source$alpha_source$scanout_source" && "$spu_demo" != 1 ]]; then
+if [[ -z "${HB_ELF:-}$texture_source$alpha_source$scanout_source$vmx_source" && "$spu_demo" != 1 ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
@@ -102,6 +117,12 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$vmx_prepare" == 1 ]];then
+    mkdir "$out/vmx-frame-prepared"
+    install -m 644 "$tmp/guest.c" "$app/vmx-frame.rgba" "$app/vmx-frame-manifest.json" "$out/vmx-frame-prepared"
+    printf '%s\n' 'Prepared VMX frame C and resource identity only: no Apple binary or IPA.'
+    exit 0
+fi
 if [[ "$scanout_prepare" == 1 ]];then
     mkdir "$out/scanout-prepared"
     install -m 644 "$tmp/guest.c" "$app/scanout-manifest.json" "$out/scanout-prepared"
@@ -138,6 +159,9 @@ case "${HB_TARGET:-device}" in
     simulator) platform=iphonesimulator; target=arm64-apple-ios15.0-simulator ;;
     *) echo "Unknown HB_TARGET" >&2; exit 2 ;;
 esac
+if [[ -n "$vmx_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
+    echo 'Native VMX frame build needs macOS with Xcode. Linux can only prepare and verify it.' >&2;exit 2
+fi
 if [[ -n "$scanout_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
     echo 'Native scanout build needs macOS with Xcode. Linux can only prepare and verify it.' >&2;exit 2
 fi
@@ -186,6 +210,9 @@ if [[ -n "$alpha_source" ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.alpha "$app/Info.plist"
     plutil -replace CFBundleDisplayName -string 'Homebrew Alpha' "$app/Info.plist"
     plutil -insert UIFileSharingEnabled -bool YES "$app/Info.plist"
+elif [[ -n "$vmx_source" ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.vmxframe "$app/Info.plist"
+    plutil -replace CFBundleDisplayName -string 'Homebrew VMX Frame' "$app/Info.plist"
 elif [[ -n "$texture_source" ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.sputexture "$app/Info.plist"
 elif [[ "$marker_demo" == 1 ]];then
