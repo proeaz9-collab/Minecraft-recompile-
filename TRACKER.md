@@ -794,3 +794,19 @@ The compiled PPU fixture runs an original SPU gather from staged guest
 data and a separate guarded word, then checks the short result's offset
 and the final transaction. An unmapped second span is tested separately.
 PUT lists, stall events and asynchronous timing remain unimplemented.
+
+55. **Local: synchronous SPU PUT lists with checked destinations.**
+PUTL/PUTLB/PUTLF use the same descriptor and alignment checks as GET
+lists. They require an all-or-nothing host write callback rather than
+resolving and publishing one destination at a time. The immediate PPU
+adapter validates all guest mappings before copying. The public LV2 group
+adapter additionally bounds the write count and total bytes before staging
+the ordered writes; publication still occurs only on group success.
+The Cell suite and original compiled PPU fixture test overlapping writes,
+short local offsets, preservation of unrelated data and existing
+reservations after a denied late destination or a fault after staging a
+valid list. See [Cell Broadband Engine
+Architecture 1.02, §§7.4 and 7.6](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf).
+The private fixed-window job still has no PUT-list callback. Stall events
+and asynchronous timing are not implemented; Apple and game execution
+remain unverified.

@@ -16,8 +16,14 @@ typedef enum {
  * only during the current SPU instruction. Decode never treats an EA as a
  * pointer. Binding and map lifetime are owned by the single-threaded host. */
 typedef uint8_t *(*SpuDmaResolve)(void *context, uint64_t ea, size_t size, bool put);
+typedef struct { uint64_t ea; const uint8_t *bytes; size_t size; } SpuDmaWrite;
+/* Optional host transaction: resolve every entire destination before modifying
+ * any bytes or reservations, then copy in order. False leaves all destinations
+ * unchanged. Source pointers are valid only for the duration of the call. */
+typedef bool (*SpuDmaWriteList)(void *context,const SpuDmaWrite *writes,size_t count);
 typedef struct {
     SpuDmaResolve resolve;
+    SpuDmaWriteList write_list;
     void *context;
     uint32_t lsa, eah, eal, size, tag, mask, tag_status;
     bool wait_any, tag_ready;
@@ -37,6 +43,7 @@ typedef struct {
 /* One cooperative owner; no internal threads or locks. Use heap/static storage. */
 void spu_reset(Spu *s); /* clears the DMA binding */
 void spu_attach_dma(Spu *s, SpuDmaResolve resolve, void *context);
+void spu_attach_dma_with_list(Spu *s, SpuDmaResolve resolve, SpuDmaWriteList write_list, void *context);
 bool spu_load(Spu *s, uint32_t ls_address, const void *bytes, size_t length);
 bool spu_send(Spu *s, uint32_t word); /* host -> guest */
 bool spu_receive(Spu *s, uint32_t *word); /* guest -> host */

@@ -9,6 +9,7 @@ enum {
 };
 enum {
     MFC_PUT = 0x20, MFC_PUTB, MFC_PUTF, MFC_GET = 0x40, MFC_GETB, MFC_GETF,
+    MFC_PUTL = 0x24, MFC_PUTLB, MFC_PUTLF,
     MFC_GETL = 0x44, MFC_GETLB, MFC_GETLF,
     MFC_BARRIER = 0xc0, MFC_EIEIO = 0xc8, MFC_SYNC = 0xcc, MFC_MAX_SIZE = 16 * 1024
 };
@@ -72,8 +73,8 @@ static bool mfc_transfer_shape(uint32_t lsa, uint64_t ea, uint32_t len) {
            ea <= UINT64_MAX - (len - 1);
 }
 
-typedef struct { uint64_t ea; uint32_t lsa, len, next; } MfcListRead;
-static SpuResult mfc_list_item(const Spu *s, uint32_t at, uint32_t cursor, MfcListRead *entry) {
+typedef struct { uint64_t ea; uint32_t lsa, len, next; } MfcListItem;
+static SpuResult mfc_list_item(const Spu *s, uint32_t at, uint32_t cursor, MfcListItem *entry) {
     const uint32_t header = read_be(s->ls + at);
     if (header & UINT32_C(0x80000000)) return SPU_UNSUPPORTED_DMA; /* stall/notify */
     if (header & UINT32_C(0x7fff8000)) return SPU_BAD_DMA;
@@ -85,30 +86,39 @@ static SpuResult mfc_list_item(const Spu *s, uint32_t at, uint32_t cursor, MfcLi
     return SPU_CONTINUE;
 }
 
-static SpuResult mfc_get_list(Spu *s) {
+static SpuResult mfc_validate_list(const Spu *s,uint32_t *end_cursor) {
     const SpuMfc *m = &s->mfc;
-    if (!m->resolve || m->tag >= 32 || (m->lsa & 15u) || m->lsa >= SPU_LS_SIZE ||
+    if (m->tag >= 32 || (m->lsa & 15u) || m->lsa >= SPU_LS_SIZE ||
         !m->size || m->size > MFC_MAX_SIZE || (m->size & 7u) ||
         (m->eal & 7u) || m->eal >= SPU_LS_SIZE || m->size > SPU_LS_SIZE - m->eal)
         return SPU_BAD_DMA;
     const uint32_t end = m->eal + m->size;
     uint32_t cursor = m->lsa;
-    MfcListRead entry;
+    MfcListItem entry;
     for (uint32_t at = m->eal; at < end; at += 8) {
         const SpuResult result = mfc_list_item(s,at,cursor,&entry);
         if (result != SPU_CONTINUE) return result;
         cursor = entry.next;
     }
-    /* Hardware doesn't guarantee behavior when a list changes during its own
-     * execution. Reject overlap and retain existing bytes in alignment gaps. */
+    /* Keep the descriptor table separate from the local data window. */
     if (m->lsa < end && m->eal < cursor) return SPU_BAD_DMA;
-    const uint32_t span = cursor - m->lsa;
+    if (end_cursor) *end_cursor = cursor;
+    return SPU_CONTINUE;
+}
+
+static SpuResult mfc_get_list(Spu *s) {
+    const SpuMfc *m = &s->mfc;
+    if (!m->resolve) return SPU_BAD_DMA;
+    uint32_t end_cursor;
+    SpuResult result = mfc_validate_list(s,&end_cursor);
+    if (result != SPU_CONTINUE) return result;
+    const uint32_t span = end_cursor - m->lsa;
     uint8_t *stage = malloc(span);
     if (!stage) return SPU_BAD_DMA;
     memcpy(stage,s->ls + m->lsa,span);
-    cursor = m->lsa;
-    SpuResult result = SPU_CONTINUE;
-    for (uint32_t at = m->eal; at < end; at += 8) {
+    uint32_t cursor = m->lsa;
+    MfcListItem entry;
+    for (uint32_t at = m->eal; at < m->eal + m->size; at += 8) {
         result = mfc_list_item(s,at,cursor,&entry);
         if (result != SPU_CONTINUE) break;
         uint8_t *main_mem = m->resolve(m->context,entry.ea,entry.len,false);
@@ -122,12 +132,34 @@ static SpuResult mfc_get_list(Spu *s) {
     return result;
 }
 
+static SpuResult mfc_put_list(Spu *s) {
+    const SpuMfc *m = &s->mfc;
+    if (!m->write_list) return SPU_UNSUPPORTED_DMA;
+    SpuResult result = mfc_validate_list(s,NULL);
+    if (result != SPU_CONTINUE) return result;
+    const uint32_t count = m->size / 8u;
+    SpuDmaWrite *writes = malloc(count * sizeof *writes);
+    if (!writes) return SPU_BAD_DMA;
+    uint32_t cursor = m->lsa;
+    for (uint32_t i = 0; i < count; i++) {
+        MfcListItem entry;
+        result = mfc_list_item(s,m->eal + i * 8u,cursor,&entry);
+        if (result != SPU_CONTINUE) break;
+        writes[i] = (SpuDmaWrite){entry.ea,s->ls + entry.lsa,entry.len};
+        cursor = entry.next;
+    }
+    if (result == SPU_CONTINUE && !m->write_list(m->context,writes,count)) result = SPU_BAD_DMA;
+    free(writes);
+    return result;
+}
+
 static SpuResult mfc_execute(Spu *s, uint32_t cmd) {
     SpuMfc *m = &s->mfc;
     bool put;
     switch (cmd) {
         case MFC_PUT: case MFC_PUTB: case MFC_PUTF: put = true; break;
         case MFC_GET: case MFC_GETB: case MFC_GETF: put = false; break;
+        case MFC_PUTL: case MFC_PUTLB: case MFC_PUTLF: return mfc_put_list(s);
         case MFC_GETL: case MFC_GETLB: case MFC_GETLF: return mfc_get_list(s);
         case MFC_BARRIER: case MFC_EIEIO: case MFC_SYNC:
             /* The cooperative queue is already drained. These are ordering
@@ -211,7 +243,11 @@ static SpuResult channel_count(const Spu *s, unsigned ch, uint32_t *out) {
 }
 void spu_reset(Spu *s) { memset(s, 0, sizeof *s); }
 void spu_attach_dma(Spu *s, SpuDmaResolve resolve, void *context) {
+    spu_attach_dma_with_list(s,resolve,NULL,context);
+}
+void spu_attach_dma_with_list(Spu *s, SpuDmaResolve resolve, SpuDmaWriteList write_list, void *context) {
     s->mfc.resolve = resolve;
+    s->mfc.write_list = write_list;
     s->mfc.context = context;
 }
 bool spu_load(Spu *s, uint32_t addr, const void *p, size_t n) {

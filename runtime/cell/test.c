@@ -366,7 +366,7 @@ static void test_dma_rejects(void) {
     assert(dma(0x40,0x400,UINT64_C(0x100002000),32,0)==SPU_BAD_DMA);
     assert(dma(0x20,0x400,0x2000,16,0)==SPU_BAD_DMA);
     assert(dma(0x20,0x400,0x2020,48,0)==SPU_BAD_DMA);
-    assert(dma(0x24,0x400,0x2000,16,0)==SPU_UNSUPPORTED_DMA); /* PUTL remains unsupported. */
+    assert(dma(0x27,0x400,0x2000,16,0)==SPU_UNSUPPORTED_DMA); /* Reserved list opcode. */
     assert(s.pc==0x100 && !s.mfc.tag_ready);
     for (unsigned i=0;i<64;i++) assert(s.ls[0x400+i]==0x66);
     for (unsigned i=0;i<3;i++) assert(memcmp(ppu.regions[i].bytes,fill,32)==0);
@@ -460,6 +460,40 @@ static void test_dma_read_list(void) {
     assert(s.pc==0x100 && bank.reads==12 && !s.mfc.tag_ready);
     assert(!memcmp(s.ls+0x400,unchanged,sizeof unchanged));
 }
+static void test_dma_write_list(void) {
+    uint8_t init[96], want[96], src[80];
+    PpuState ppu={0};
+    memset(init,0x71,sizeof init); memcpy(want,init,sizeof want);
+    for(unsigned i=0;i<sizeof src;i++)src[i]=(uint8_t)(11+2*i);
+    memcpy(want+0x10,src,16);
+    memcpy(want+0x14,src+0x14,4); /* overlapping later, short write wins */
+    memcpy(want+0x40,src+0x20,32);
+    assert(ppu_map(&ppu,0x2000,sizeof init,PPU_R|PPU_W,init,sizeof init)==PPU_OK);
+    assert(ppu_map(&ppu,0x3000,sizeof init,PPU_R,init,sizeof init)==PPU_OK);
+    spu_reset(&s);
+    assert(spu_load(&s,0x400,src,sizeof src));
+    list_read_item(0x180,16,0x2010);
+    list_read_item(0x188,4,0x2014);
+    list_read_item(0x190,32,0x2040);
+    assert(dma(0x24,0x400,0x180,24,2)==SPU_UNSUPPORTED_DMA && s.pc==0x100);
+    spu_attach_ppu(&s,&ppu);
+    for(unsigned op=0x24;op<=0x26;op++){
+        memcpy(ppu.regions[0].bytes,init,sizeof init);
+        uint64_t reserved;
+        assert(ppu_load_reserve(&ppu,0x2010,4,&reserved)==PPU_OK);
+        list_read_item(0x190,32,0x3000);
+        assert(dma(op,0x400,0x180,24,2)==SPU_BAD_DMA && s.pc==0x100);
+        assert(ppu.reservation_width==4);
+        assert(!memcmp(ppu.regions[0].bytes,init,sizeof init));
+        assert(!memcmp(ppu.regions[1].bytes,init,sizeof init));
+        list_read_item(0x190,32,0x2040);
+        assert(dma(op,0x400,0x180,24,2)==SPU_CONTINUE);
+        assert(ppu.reservation_width==0 && !s.mfc.tag_ready);
+        assert(!memcmp(ppu.regions[0].bytes,want,sizeof want));
+        assert(!memcmp(s.ls+0x400,src,sizeof src));
+    }
+    ppu_drop(&ppu);
+}
 static void test_dma_tag_channels(void) {
     spu_reset(&s);
     assert(channel_op(0xf,21,0)==SPU_CONTINUE && s.reg[1][0]==16);
@@ -539,7 +573,7 @@ int main(void) {
     test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip(); test_dma_ordered_commands();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_read_list();
-    test_dma_tag_channels();
-    puts("cell: 19 SPU/MFC/LV2/CellPad test groups passed");
+    test_dma_write_list(); test_dma_tag_channels();
+    puts("cell: 20 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

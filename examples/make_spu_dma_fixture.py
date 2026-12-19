@@ -39,14 +39,31 @@ def gather_code(bad):
     ]
     return code
 
-def encode_insert(fail, gather=None):
+def scatter_code(bad):
+    code = [
+        imm(0x208,22,0xa1b2), imm(0x304,22,0xc3d4), rr(0x120,22,7,1),
+        il(19,0x180),il(20,16),il(21,4), # Two descriptors for overlapping output spans.
+    ]
+    if bad:
+        code += [imm(0x208,24,0xf100),imm(0x304,24,4)]
+    else:
+        code += [(0xe0<<21)|(4<<14)|(4<<7)|24]  # ai $24,$4,4
+    for source, byte in ((4,4),(21,8),(24,12)):
+        code += [rr(0x1f6,22,19,byte), shufb(20,source,20,22)]
+    return code + [rr(0x120,20,19),rr(0x10d,19,18),il(10,0x26),rr(0x10d,10,21)]
+
+def encode_insert(fail, gather=None, scatter=None):
     code=(get_code(0x41) if gather is None else gather_code(gather=="bad"))+[
         rr(0x1a0,11,7), il(13,0x0be9),
         rr(0x1f4,14,7,1), shufb(11,13,11,14),  # byte 1
         il(12,7), rr(0x1d5,14,7,12), shufb(11,13,11,14),  # aligned bytes 6-7
         imm(0x208,13,0x89ab), imm(0x304,13,0xcdef), il(12,0x110),
         rr(0x1f6,14,12,(-3)&127), shufb(11,13,11,14),   # bytes 12-15
-        rr(0x120,11,7), rr(0x10d,4,18), il(10,0x22), rr(0x10d,10,21), # PUT with fence.
+        rr(0x120,11,7),
+    ]
+    code += ([rr(0x10d,4,18), il(10,0x22), rr(0x10d,10,21)] if scatter is None
+             else scatter_code(scatter=='bad'))
+    code += [
         il(10,0), rr(0x10d,10,16), rr(0x10d,10,17), rr(0x10d,10,18),
         rr(0x10d,10,19),  # The SDK ordering helpers submit zero transfer operands.
         il(10,0xc0), rr(0x10d,10,21), il(10,0xc8), rr(0x10d,10,21),
@@ -65,3 +82,6 @@ if __name__=='__main__':
         d.joinpath(name+'.elf').write_bytes(build(encode_insert(name=='insertlate')))
     for name in ('gather','gatherbad'):
         d.joinpath(name+'.elf').write_bytes(build(encode_insert(False,'bad' if name=='gatherbad' else 'ok')))
+    for name in ('scatter','scatterbad','scatterlate'):
+        d.joinpath(name+'.elf').write_bytes(build(encode_insert(name=='scatterlate',
+            scatter='bad' if name=='scatterbad' else 'ok')))

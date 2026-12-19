@@ -1,6 +1,7 @@
 #ifndef HB_SPU_GROUP_DMA_H
 #define HB_SPU_GROUP_DMA_H
 #include "../ppu.h"
+#include "spu.h"
 #include <string.h>
 
 /* Synchronous group transaction. The interpreter performs each copy before
@@ -28,6 +29,31 @@ static inline const uint8_t *group_dma_span(const PpuState *ppu,uint64_t at,size
     return NULL;
 }
 
+static inline uint8_t *group_dma_stage_put(GroupDma *tx,uint32_t at,size_t n){
+    uint8_t *dst=tx->bytes+tx->used;
+    tx->put[tx->count++]=(GroupDmaPut){at,(uint32_t)n,tx->used};
+    tx->used+=(unsigned)n;tx->total+=(unsigned)n;
+    return dst;
+}
+
+static inline bool group_dma_stage_list(void *ctx,const SpuDmaWrite *writes,size_t count){
+    GroupDma *tx=ctx;
+    if(count>GROUP_DMA_PUT_COUNT-tx->count)return false;
+    size_t total=tx->total,used=tx->used;
+    for(size_t i=0;i<count;i++){
+        const SpuDmaWrite *w=&writes[i];
+        if(w->size>GROUP_DMA_COPY_MAX || w->size>GROUP_DMA_PUT_MAX-used ||
+           w->size>GROUP_DMA_TOTAL_MAX-total || !group_dma_span(tx->ppu,w->ea,w->size,true))
+            return false;
+        used+=w->size;total+=w->size;
+    }
+    for(size_t i=0;i<count;i++){
+        const SpuDmaWrite *w=&writes[i];
+        memcpy(group_dma_stage_put(tx,(uint32_t)w->ea,w->size),w->bytes,w->size);
+    }
+    return true;
+}
+
 static inline uint8_t *group_dma_resolve(void *ctx,uint64_t at,size_t n,bool write){
     GroupDma *tx=ctx;
     if(!n || n>GROUP_DMA_COPY_MAX || n>GROUP_DMA_TOTAL_MAX-tx->total)return NULL;
@@ -35,10 +61,7 @@ static inline uint8_t *group_dma_resolve(void *ctx,uint64_t at,size_t n,bool wri
     if(!orig)return NULL;
     if(write){
         if(n>GROUP_DMA_PUT_MAX-tx->used || tx->count==GROUP_DMA_PUT_COUNT)return NULL;
-        uint8_t *dst=tx->bytes+tx->used;
-        tx->put[tx->count++]=(GroupDmaPut){(uint32_t)at,(uint32_t)n,tx->used};
-        tx->used+=(unsigned)n;tx->total+=(unsigned)n;
-        return dst;
+        return group_dma_stage_put(tx,(uint32_t)at,n);
     }
     memcpy(tx->read,orig,n);
     const uint64_t end=at+n;
