@@ -68,7 +68,7 @@ jobs:
         run: |
           bash examples/test_word_rotate.sh
           bash examples/test_ppu_reference.sh rotword
-      - name: Run original C through verified upstream PSL1GHT startup, link script and sys_fs stubs
+      - name: Run original C through verified upstream PSL1GHT startup, link script, sys_fs and cellGcmSys stubs
         run: bash examples/test_psl1ght.sh
       - name: Compare translated scalar floating-point C guest against the PowerPC64 CPU
         run: bash examples/test_fpu_guest.sh

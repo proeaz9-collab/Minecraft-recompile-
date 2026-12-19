@@ -9,8 +9,8 @@ State is based on observed tests, not planned support. The target title is **not
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
-| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only six functions across two modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
-| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 arrays with bounded U16/U32 indexing; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
+| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports with a big-endian normal report | General module/PRX imports (only nine functions across three modules supported offline), threads, synchronization, general filesystem; no CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
+| RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and three bounded GCM setup/control imports and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 arrays with bounded U16/U32 indexing; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Original scene reads normal pad input via imported sys_io functions; legacy diagnostic guests can also read a snapshot or request an AVAudioEngine PCM beep | Guest-driven CellAudio, additional pad modes/functions and physical device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
@@ -265,3 +265,24 @@ produced artifact 17309020395: both indexed camera captures passed, and the
 separate original depth probe matched all 320 samples per view off and on,
 with opposite winners on either side only when depth was enabled (PID 5977,
 guest frames 2→153). These are iPhone Simulator results only.
+
+27. **Public GCM bootstrap, control and address mapping.** The portable test
+builds an original C input against real unmodified PSL1GHT cellGcmSys and
+sys_fs stubs and runs it from the upstream entry. It reads a mounted color,
+initializes a single aligned 1 MiB guest IO aperture, uses the returned
+BE context/current and control registers to submit an array draw, and checks
+GET==PUT through a public getter. Vertex data is placed outside the command
+fragment. Two differently colored mounts produce different three-vertex
+output; the separate packaged indexed guest uses these public functions too
+and still has a private cooperative present boundary. The C guest needs no
+private call. Reproduce both via `bash examples/test_psl1ght.sh` and
+`bash ios/test-scene.sh`. Direct tests cover alignment, endpoints, malformed
+sizes, output-pointer aliasing and permissions, reserved-state collision,
+repeat-init rollback and state isolation. Inputs are ten digest-pinned public
+source files. [Upstream module exports](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/sprx/libgcm_sys/exports.h).
+
+Only the first command fragment is modeled: 4 KiB reserved prefix, end at
+32 KiB−4, null callback; synchronous drains at explicit safe points, up to
+one clear/draw per tick. No automatic refill, general VM/IO remaps, display
+buffers/flip scheduling, shaders or ordinary full SDK app compatibility.
+Actual retail-frame and physical-iPhone prerequisites are unchanged.

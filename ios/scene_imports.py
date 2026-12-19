@@ -1,7 +1,7 @@
 """Construct the original scene fixture's minimal named import record, not an SDK."""
 import struct
 
-def tables(data,pad=False):
+def tables(data,pad=False,gcm=False):
     base=0x20000
     data=bytearray(data)
     def append(blob,alignment=4):
@@ -15,6 +15,7 @@ def tables(data,pad=False):
         records.append(struct.pack('>IHH9I',0x2c000001,9,len(functions),0,0,base+name_off,base+ids,base+first,0,0,0,0))
     add_module(b'sys_fs\0',[(801,0x718bf5f8),(802,0x4d5ff8e2),(804,0x2cb51f0d)])
     if pad:add_module(b'sys_io\0',[('init',0x1cf98800),('poll',0x8b72cda1),('end',0x4d9b75d5)])
+    if gcm:add_module(b'cellGcmSys\0',[('gcm_init',0x15bae46b),('control',0xa547adde),('offset',0x21ac3697)])
     table=append(b''.join(records))
     return bytes(data),slots,table
 

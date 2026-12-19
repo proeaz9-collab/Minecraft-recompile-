@@ -21,6 +21,20 @@ uint32_t hb_guest_input(float x, float y, bool activated) {
     return quantize(x)|(quantize(y)<<8)|(activated ? UINT32_C(0x01000000) : 0);
 }
 
+static bool consume(HBTick *tick,PpuState *s){
+    uint64_t put;
+    if(ppu_read(s,tick->queue->ctrl,4,&put)!=PPU_OK)return false;
+    if(put==tick->queue->get){
+        uint64_t get;
+        return ppu_read(s,(uint64_t)tick->queue->ctrl+4,4,&get)==PPU_OK && get==put;
+    }
+    HBQueueFrame frame;
+    if(tick->pending.has_scene || tick->pending.has_clear || !hb_rsx_queue_drain(tick->queue,s,&frame))return false;
+    tick->pending.has_scene=frame.has_scene;tick->pending.scene=frame.scene;
+    tick->pending.has_clear=frame.has_clear;tick->pending.argb=frame.argb;
+    return true;
+}
+
 static int bridge_dispatch(PpuState *s, void *context) {
     HBTick *tick=context;
     switch (s->r[11]) {
@@ -34,14 +48,12 @@ static int bridge_dispatch(PpuState *s, void *context) {
         case HB_SC_QUEUE_BIND:
             if(!hb_rsx_queue_bind(tick->queue,s,s->r[3],s->r[4],s->r[5],s->r[6]))return PPU_SYSCALL;
             s->r[3]=0; return PPU_OK;
+        case HB_GCM_INIT: case HB_GCM_CONTROL: case HB_GCM_TO_OFFSET:
+            /* A public getter is a cooperative GPU polling point. */
+            if(s->r[11]==HB_GCM_CONTROL && tick->queue->gcm && !consume(tick,s))return PPU_SYSCALL;
+            return hb_gcm_call(tick->queue,s);
         case HB_SC_PRESENT:
-            if(tick->queue->bound){
-                HBQueueFrame frame;
-                if(tick->pending.has_scene || tick->pending.has_clear ||
-                   !hb_rsx_queue_drain(tick->queue,s,&frame))return PPU_SYSCALL;
-                tick->pending.has_scene=frame.has_scene;tick->pending.scene=frame.scene;
-                tick->pending.has_clear=frame.has_clear;tick->pending.argb=frame.argb;
-            }
+            if(tick->queue->bound && !consume(tick,s))return PPU_SYSCALL;
             return PPU_YIELD;
         case HB_SC_INPUT:
             s->r[3]=tick->input;
@@ -104,6 +116,7 @@ int hb_machine_frame(HBGuestMachine *m,uint64_t budget,uint32_t input,uint64_t *
     HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files,.pad=&m->pad,.queue=&m->queue};
     uint64_t value;
     int rc=ppu_session_step(&m->guest,budget,&value,bridge_dispatch,&tick);
+    if(rc==PPU_OK && m->queue.gcm && !consume(&tick,&m->guest.cpu))rc=PPU_SYSCALL;
     if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->queue=(HBRSXQueue){0}; }
     if(rc!=PPU_OK && rc!=PPU_YIELD) { m->failure=rc; return rc; }
     if(result) *result=value;

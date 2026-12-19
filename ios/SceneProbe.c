@@ -65,6 +65,10 @@ int main(void) {
     unsigned unique=(unsigned)bytes[4]*256+bytes[5],indices=(unsigned)bytes[6]*256+bytes[7];
     assert(unique==137 && indices==207 && m.queue.get-m.queue.io==96);
     assert(m.queue.indexed_frames==3 && m.queue.indices_fetched==3*indices);
+#ifdef EXPECT_GCM
+    assert(m.queue.gcm && m.queue.io==4096 && m.queue.mem_io==0 && m.queue.mem_size==1048576);
+    assert(m.queue.base==m.queue.mem_base+4096);
+#endif
     unsigned offset=8+12*unique;
     first_index=(unsigned)bytes[offset]*256+bytes[offset+1];assert(first_index!=0);
 #else

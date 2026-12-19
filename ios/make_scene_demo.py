@@ -89,10 +89,11 @@ def scene_asset(corrupt=False,indexed=False):
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False,queue=False,arrays=False,indexed=False,bad_index_window=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,imports=False,pad=False,queue=False,arrays=False,indexed=False,bad_index_window=False,public_gcm=False):
     vertices=mesh()
     packet=scene_asset(corrupt,indexed)
     if bad_index_window and not indexed:raise ValueError("bad index window requires indexed fixture")
+    if public_gcm and not (indexed and pad and imports and not bad_index_window):raise ValueError("public GCM demo needs ordinary indexed/imported profile")
     if indexed and not arrays:raise ValueError("indexed fixture requires arrays")
     vertex_count=len(indexed_geometry(vertices)[0]) if indexed else len(vertices)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
@@ -105,10 +106,11 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
     body=[
         # Allocate a 64 KiB guest page using the stock sys_memory_allocate ABI.
         # [sp+64] holds the returned 32-bit address. Stop on any guest error.
-        d(15,3,0,1),li(4,0x200),d(14,5,1,64),li(11,348),sc,
+        d(15,3,0,16 if public_gcm else 1),li(4,0x400 if public_gcm else 0x200),d(14,5,1,64),li(11,348),sc,
         d(11,0,3,0),0x4c820020, # bnelr
         d(32,8,1,64),d(15,10,0,2),
     ]
+    if public_gcm:body += [d(36,8,1,88),d(14,8,8,4096),d(36,8,1,64)]
     clear_off=len(packet)
     source=10
     data=packet+clear
@@ -117,7 +119,7 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         # must arrive from the bundle through the guest read-only file ABI.
         data=clear+b"/app_home/cell-valley.mesh\0"
         clear_off=0
-        if imports:data,slots,table=tables(data,pad)
+        if imports:data,slots,table=tables(data,pad,public_gcm)
         def call(n):
             if not imports:return [li(11,n),sc]
             off=slots[n]
@@ -161,7 +163,14 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
             assert 0x1000+12*len(vertices)<=8192 and frame_bytes*2+4<0x1000
         else:frame_bytes=12+16+16*len(vertices)
         assert frame_bytes*2+4<8192
-        body += [d(14,26,8,0x5000),d(14,3,26,0),d(14,4,8,0),li(5,8192),d(15,6,0,1),
+        if public_gcm:
+            body += [d(14,3,1,96),d(15,4,0,4),d(15,5,0,16),d(32,6,1,88),*call('gcm_init'),*check,
+                     *call('control'),d(14,26,3,0),d(32,31,1,96),d(32,3,31,8),x(0,3,8,0),0x4c820020]
+            for off,reg in [(0,28),(0x1000,29),(0x1c00,30)]:
+                body += [d(14,3,8,off),d(14,4,1,104),*call('offset'),*check,d(32,reg,1,104)]
+            body += [d(25,29,29,0x8000),d(14,27,28,0)]
+            cmds[3]='position';cmds[7]='color';cmds[13]='indices'
+        else:body += [d(14,26,8,0x5000),d(14,3,26,0),d(14,4,8,0),li(5,8192),d(15,6,0,1),
                  li(11,0x4847),sc,d(11,0,3,0),0x4c820020,d(15,28,0,1),d(14,27,28,0)]
     frame_pc=len(body)
     if pad:
@@ -181,7 +190,7 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
             # current GET before recycling the first half of guest RAM.
             body += [d(32,3,26,4),x(0,3,27,0),0x4c820020,x(25,28,27,40),
                      d(11,0,25,frame_bytes*2),0x40820010,
-                     d(15,24,0,0x2001),d(36,24,8,frame_bytes*2),li(25,0),
+                     d(25,28,24,0x2000),d(36,24,8,frame_bytes*2),li(25,0),
                      x(24,8,25,266)]
             for k in (0,4,8):body += [d(32,6,10,clear_off+k),d(36,6,24,k)]
             body += [d(14,24,24,12)]
@@ -198,7 +207,10 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
                      d(36,6,12,8),d(14,12,12,12),d(14,5,5,12)]
             body.append(0x42000000|(4*(loop-len(body))&0xfffc))
             for j,word in enumerate(cmds):
-                body += [d(15,6,0,word>>16),d(24,6,6,word),d(36,6,dest,j*4)]
+                if word=='position':body.append(d(36,29,dest,j*4))
+                elif word=='color':body += [d(14,6,29,8),d(36,6,dest,j*4)]
+                elif word=='indices':body.append(d(36,30,dest,j*4))
+                else:body += [d(15,6,0,word>>16),d(24,6,6,word),d(36,6,dest,j*4)]
         else:
             body += [*method(15,0x1808),*method(16,0x194c),*method(17,0x1900),
                      d(36,15,dest,0),li(6,5),d(36,6,dest,4),d(14,12,dest,8),d(14,5,source,8),
@@ -225,7 +237,9 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
     if queue:
         # Producer publishes the new IO offset with an ordinary stw. It
         # never passes the host an address/length of a completed draw.
+        if public_gcm:body += [x(6,8,25,266),d(14,6,6,frame_bytes),d(36,6,31,8)]
         body += [x(27,28,25,266),d(14,27,27,frame_bytes),0x7c0004ac,d(36,27,26,0)]
+        if public_gcm:body += [*call('control'),d(32,3,26,4),x(0,3,27,0),0x4c820020]
     else:body += [d(14,3,10,clear_off),li(4,len(clear)),li(11,0x4841),sc,
              d(14,3,8,0),li(4,draw_size),li(11,submit),sc]
     if streaming:
@@ -245,7 +259,7 @@ def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False,
         raw=bytearray(fixture(body,data+struct.pack(">II",0x10000,0x20000)))
         struct.pack_into(">Q",raw,24,descriptor)
     else:raw=fixture(body,data)
-    return sectioned(raw,table,2 if pad else 1) if imports else bytes(raw)
+    return sectioned(raw,table,1+int(pad)+int(public_gcm)) if imports else bytes(raw)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
@@ -261,5 +275,6 @@ if __name__=="__main__":
     p.add_argument("--arrays",action="store_true",help="use main-memory F32x2 and U8x4 vertex arrays and batch draw")
     p.add_argument("--indexed",action="store_true",help="load original unique vertices and U16 element list; issue indexed batch")
     p.add_argument("--bad-index-window",action="store_true",help="negative fixture: truncated guest index buffer")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports,args.queue,args.arrays,args.indexed,args.bad_index_window))
+    p.add_argument("--public-gcm",action="store_true",help="bootstrap using imported public GCM init/control/address calls")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32,args.imports,args.pad_imports,args.queue,args.arrays,args.indexed,args.bad_index_window,args.public_gcm))
     if args.asset:args.asset.write_bytes(scene_asset(args.corrupt,args.indexed))

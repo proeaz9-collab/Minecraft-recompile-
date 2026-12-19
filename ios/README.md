@@ -134,7 +134,7 @@ ELF. The host never looks up an on-device path supplied by a guest.
 
 ### Immediate RSX method profile
 
-The current streaming guest emits actual NV4097 BEGIN/END (triangles) at
+The earlier immediate-mode guest fixture emits actual NV4097 BEGIN/END (triangles) at
 0x1808, 4UB on attribute 3 at 0x194c and signed 2I on attribute 0 at 0x1900.
 Increasing and non-incrementing method packet headers on subchannel 0 are
 checked; unsupported registers, control flow, incomplete geometry and invalid
@@ -148,14 +148,15 @@ per triangle batch. Legacy diagnostic packets remain usable.
 Public wire references: [PSL1GHT register constants](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
 and [immediate attribute writers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).
 
-The current iOS scene binds three public sys_fs library imports from its
+The filesystem-only scene fixture binds three public sys_fs library imports from its
 ordinary ELF table using `--bind-sysfs`; guest calls then reach the same
 read-only asset backend. Earlier explicit-syscall fixtures are still tested.
 
-The packaged Cell Valley scene uses the two-module binder: stock sys_fs import
-slots for its mesh, sys_io pad import slots for its camera. The normal
+The packaged Cell Valley scene uses the three-module binder: stock sys_fs import
+slots for its mesh, sys_io slots for its camera, and cellGcmSys for graphics
+setup/control. The normal
 big-endian report is in guest memory; the Metal bridge does not apply a camera
-shift of its own. The host supplies one virtual controller, project-local queue setup and
+shift of its own. The host supplies one virtual controller, three public GCM setup/control imports and
 a cooperative present boundary. The packaged guest publishes clear and draw
 methods by writing a guest-memory PUT register; the host writes GET back. Set `HB_BIND_HOMEBREW=1` for custom authored ELFs
 that require this narrow combined profile.
@@ -179,3 +180,12 @@ ELF on the same booted simulator. Color triangles overlap exactly in XY;
 their depth planes cross. It records `depth-0.png`, `depth-1.png` and
 `depth-frame-sequence.json` for this second app process. It does not label
 those pictures as Cell Valley or as a commercial game.
+
+The packaged scene now bootstraps a single main-memory aperture using
+gcmInitBodyEx, gcmGetControlRegister and gcmAddressToOffset. Commands occupy
+the first fragment (initial PUT/GET=4096); the guest explicitly recycles its
+own stream. A public control getter also acts as a cooperative poll point.
+Its simulator metadata must include public_gcm=true, an exact end-of-command
+GET and a matching full frame (see the exact run). Older diagnostic guests
+may use the private setup instead; automatic refill and a display driver are
+not implemented.

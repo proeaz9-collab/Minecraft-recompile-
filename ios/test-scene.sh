@@ -9,9 +9,12 @@ trap 'rm -rf "$d"' EXIT
   runtime/ppu.c ios/{RSXQueue,RSXQueueTest,RSXScene,RSXClear,RSXArrays}.c -o "$d/queue"
 "$d/queue"
 "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I ios -I runtime \
+  runtime/ppu.c ios/{RSXQueue,GcmBootstrapTest,RSXScene,RSXClear,RSXArrays}.c -o "$d/gcm"
+"$d/gcm"
+"${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I ios -I runtime \
   runtime/ppu.c ios/{RSXQueue,RSXArrayTest,RSXScene,RSXClear,RSXArrays}.c -o "$d/arrays"
 "$d/arrays"
-for mode in normal corrupt streaming assets array-assets fifo fifo-corrupt queue-corrupt array-corrupt indexed-assets indexed-corrupt indexed-range; do
+for mode in normal corrupt streaming assets array-assets fifo fifo-corrupt queue-corrupt array-corrupt indexed-assets indexed-corrupt indexed-range indexed-public; do
     guest_flags=()
     native_flags=()
     entry_format=auto; import_flags=()
@@ -23,6 +26,7 @@ for mode in normal corrupt streaming assets array-assets fifo fifo-corrupt queue
         guest_flags=(--arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$d/scene.mesh")
         native_flags=(-DEXPECT_ASSETS -DEXPECT_ARRAYS);entry_format=opd32;import_flags=(--bind-homebrew)
         if [[ "$mode" == indexed-* ]]; then guest_flags+=(--indexed); native_flags+=(-DEXPECT_INDEXED); fi
+        if [[ "$mode" == indexed-public ]]; then guest_flags+=(--public-gcm); native_flags+=(-DEXPECT_GCM);fi
         if [[ "$mode" == indexed-corrupt ]]; then guest_flags+=(--corrupt);native_flags=(-DEXPECT_ASSET_REJECT);fi
         if [[ "$mode" == indexed-range ]]; then guest_flags+=(--bad-index-window);native_flags=(-DEXPECT_QUEUE_FAULT);fi
         if [[ "$mode" == array-corrupt ]]; then guest_flags+=(--corrupt);native_flags=(-DEXPECT_QUEUE_FAULT);fi

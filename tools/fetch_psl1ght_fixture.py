@@ -11,6 +11,8 @@ FILES={
     'ppu/sprx/common/exports.S':'a67cd64a72b90247e5261a64d0cc7f9d845dd26ec27707672a56ae1301372c34',
     'ppu/sprx/libsysfs/config.h':'4a003fee25bf6a4d9caca40bd110a92e0a87d9130fbad7efc58da0209a6ec3e2',
     'ppu/sprx/libsysfs/exports.h':'f4601d50a47f559b0135007c2a6f55c8613aa2204cc6e7bb80ef74c1a932761c',
+    'ppu/sprx/libgcm_sys/config.h':'e64b00c3887fdfe02e616e6edae769b8e3ea77ca82be9d2b7ef12dc89ffa5912',
+    'ppu/sprx/libgcm_sys/exports.h':'decf46382359722025fabbfbd6b257c5f627ae9df45bad48ceef326931f66bca',
     'ppu/crt/lv2.ld':'ff1d621b6f48b1fc946c9938f37aca541eb50b1fc3d667506320aef9ea47f42e',
     'ppu/crt/crt0.S':'c5e86fb84a78611d8220cb34aac6ede44d8cc823169683294a4925f5d3651f6b',
     'ppu/crt/lv2-sprx.S':'a27c3b825db64c1ff4d0785a7993ec2120d73728700ba95b7f40a7745ff7296b',

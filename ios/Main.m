@@ -258,7 +258,7 @@
                               @"queue_drains":@(_machine.queue.drains),@"queue_wraps":@(_machine.queue.wraps),
                               @"array_frames":@(_machine.queue.array_frames),@"vertices_fetched":@(_machine.queue.vertices_fetched),
                               @"indexed_frames":@(_machine.queue.indexed_frames),@"indices_fetched":@(_machine.queue.indices_fetched),
-                              @"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
+                              @"public_gcm":@(_machine.queue.gcm),@"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
         NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
         [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-proof.json"] atomically:YES];
     }

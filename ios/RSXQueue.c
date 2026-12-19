@@ -21,8 +21,51 @@ bool hb_rsx_queue_bind(HBRSXQueue *q,PpuState *s,uint64_t ctrl,uint64_t base,uin
     uint8_t regs[12]; be(regs,(uint32_t)io); be(regs+4,(uint32_t)io); be(regs+8,UINT32_MAX);
     if(ppu_store_bytes(s,ctrl,regs,sizeof regs)!=PPU_OK)return false;
     *q=(HBRSXQueue){.bound=true,.ctrl=(uint32_t)ctrl,.base=(uint32_t)base,.size=(uint32_t)size,
-                    .io=(uint32_t)io,.get=(uint32_t)io};
+                    .io=(uint32_t)io,.get=(uint32_t)io,.mem_base=(uint32_t)base,.mem_io=(uint32_t)io,.mem_size=(uint32_t)size};
     return true;
+}
+/* Bounded public GCM ABI: one aligned 1 MiB IO aperture, first 32 KiB
+ * command fragment only, 4 KiB initial reservation, no refill callback. */
+#define GCM_STATE UINT32_C(0xdfd00000)
+#define GCM_MIB UINT32_C(0x100000)
+#define GCM_INVALID UINT32_C(0x80210003)
+#define GCM_ALIGN UINT32_C(0x80210004)
+#define GCM_FAIL UINT32_C(0x802100ff)
+int hb_gcm_call(HBRSXQueue *q,PpuState *s){
+    if(!q || !s)return PPU_STATE;
+    uint32_t status=0;
+    switch(s->r[11]){
+    case HB_GCM_INIT:{
+        uint64_t out=s->r[3],cmd=s->r[4],size=s->r[5],base=s->r[6];
+        if(q->bound){status=GCM_FAIL;break;}
+        if((base&(GCM_MIB-1)) || (out&3)){status=GCM_ALIGN;break;}
+        if(size!=GCM_MIB || cmd<32768 || cmd>size || cmd%32768 ||
+           !base || !out || !ppu_writable(s,out,4) || !span(s,base,size) ||
+           (out<base+size && base<out+4)){status=GCM_INVALID;break;}
+        /* Separate guest-visible context and controls. Mapping can fail on
+         * a collision; in that case no caller bytes or queue state change. */
+        uint8_t image[76]={0};
+        be(image,(uint32_t)base+4096);be(image+4,(uint32_t)base+32768-4);
+        be(image+8,(uint32_t)base+4096); /* callback remains null */
+        be(image+64,4096);be(image+68,4096);be(image+72,UINT32_MAX);
+        if(ppu_map(s,GCM_STATE,4096,PPU_R|PPU_W,image,sizeof image)!=PPU_OK){status=GCM_FAIL;break;}
+        (void)ppu_write(s,out,4,GCM_STATE);
+        *q=(HBRSXQueue){.bound=true,.gcm=true,.ctrl=GCM_STATE+64,
+            .base=(uint32_t)base+4096,.size=32768-4096,.io=4096,.get=4096,
+            .mem_base=(uint32_t)base,.mem_io=0,.mem_size=GCM_MIB};
+        break;
+    }
+    case HB_GCM_CONTROL:s->r[3]=q->gcm ? q->ctrl : 0;return PPU_OK;
+    case HB_GCM_TO_OFFSET:{
+        uint64_t ea=s->r[3],out=s->r[4];
+        if(!q->gcm || ea<q->mem_base || ea-q->mem_base>=q->mem_size || !out ||
+           (out&3) || !ppu_writable(s,out,4)){status=GCM_INVALID;break;}
+        (void)ppu_write(s,out,4,ea-q->mem_base);break;
+    }
+    default:return PPU_SYSCALL;
+    }
+    s->r[3]=status ? UINT64_C(0xffffffff00000000)|status : 0;
+    return PPU_OK;
 }
 typedef struct {const HBRSXQueue *q; PpuState *s; uint32_t pos,put; unsigned spent;} Reader;
 static bool word(Reader *r,uint32_t *v){
@@ -69,7 +112,7 @@ bool hb_rsx_queue_drain(HBRSXQueue *q,PpuState *s,HBQueueFrame *out){
         if(first==0x1808){
             if(!hb_rsx_immediate(cmd,used-offset,&pending.scene))return false;
         }else {
-            if(!hb_rsx_arrays(cmd,used-offset,s,q->base,q->io,q->size,&pending.scene,&index_reads))return false;
+            if(!hb_rsx_arrays(cmd,used-offset,s,q->mem_base,q->mem_io,q->mem_size,&pending.scene,&index_reads))return false;
             arrays=true;
         }
         pending.has_scene=true;

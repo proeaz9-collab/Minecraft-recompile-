@@ -446,7 +446,7 @@ def main():
     ap.add_argument('--bind-sysfs',action='store_true',
                     help='bind supported sys_fs imports from a sectioned homebrew .lib.stub table offline')
     ap.add_argument('--bind-homebrew',action='store_true',
-                    help='bind the supported sys_fs + sys_io functions in sectioned ordinary ELFs')
+                    help='bind the supported sys_fs, sys_io and cellGcmSys functions in sectioned ordinary ELFs')
     args=ap.parse_args()
     try:
         with args.elf.open('rb') as f:raw=f.read(MAX_INPUT+1)

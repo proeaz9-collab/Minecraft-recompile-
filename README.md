@@ -159,10 +159,10 @@ offline rather than silently succeeding. Format references:
 [public sys_fs identifiers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/sprx/libsysfs/exports.h),
 and [library signatures](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/lv2/sysfs.h).
 
-### Two-module profile: read-only files and normal pad input
+### Static import profile: read-only files, normal pad input and GCM bootstrap
 
 Use `--bind-homebrew` (or `HB_BIND_HOMEBREW=1` with the iOS build) to
-allow six known function imports across **sys_fs** and **sys_io**. The older
+allow nine known function imports across **sys_fs**, **sys_io** and **cellGcmSys**. The older
 `--bind-sysfs` switch remains filesystem-only. The pad functions are
 ioPadInit, ioPadGetData and ioPadEnd; the offline PPC thunks call private
 host adapters, **not** purported stock LV2 pad syscall numbers. The iOS scene
@@ -195,14 +195,15 @@ PowerPC execution under QEMU, not physical hardware.
 ### Bounded RSX PUT/GET queue (original homebrew)
 
 Cell Valley no longer sends individual clear or draw ranges to the host.
-It registers a guest-RAM control record and a separate writable pushbuffer
-once through a project-local bootstrap. It builds normal method words,
+The current build obtains its guest-RAM control record and command region
+through the three public GCM imports; the original small diagnostic queue
+remains available with a project-local bootstrap. It builds normal method words,
 publishes a **PUT IO offset** with a PPU store, observes **GET**, and recycles
 the first half of its ring with an explicit old jump. The host drains at the
 existing cooperative present boundary. The queue control words and ring are
 ordinary guest RAM, **not physical device MMIO**. One clear / immediate draw
-per drain, an explicit wrap, 1,024 fetched words and 16 KiB of ring storage
-are the limits. Unmapped memory, malformed commands and unsupported jumps
+per drain, an explicit wrap, 1,024 fetched words and a single command fragment
+are the limits (16 KiB maximum for the separate diagnostic ring). Unmapped memory, malformed commands and unsupported jumps
 never advance the acknowledged GET or publish part of a frame. This is not a
 general graphics driver, GCM API, shader translator or title compatibility claim.
 Run `bash ios/test-scene.sh`; its negative guest test checks that a malformed
@@ -213,7 +214,7 @@ and [jump producer](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/com
 
 ### Vertex arrays in guest IO memory
 
-The default original scene writes an interleaved 12-byte record per vertex
+The non-indexed original scene profile writes an interleaved 12-byte record per vertex
 (two big-endian floats and four RGBA bytes), binds attr0 and attr3, then
 publishes a normal NV4097 non-indexed vertex batch in the PUT/GET queue.
 The consumer reads from the mapped IO aperture, not a bundled host-side mesh.
@@ -264,9 +265,19 @@ postlinker from [PSL1GHT revision bc995bd](https://github.com/ps3dev/PSL1GHT/tre
 The produced ordinary ELF is fed directly to the AOT compiler. Its compiled
 entry runs through those stubs to load a four-byte word from an immutable
 mounted asset. The fixture never uses a game binary, SELF utility, firmware or
-system libraries from a console. A first run fetches eight digest-verified
+system libraries from a console. A first run fetches ten digest-verified
 source files; `HB_PSL1GHT_CACHE` can point to an already populated directory
 for an offline rerun. Use Linux with Clang, GCC/cpp, GNU powerpc64-linux-gnu
 binutils, libelf-dev and Python. The narrow CELL/OPD32 profile handles
 PSL1GHT's RO/RW segment flags and its empty TLS/GPU placeholders only;
 other vendor flags and nonempty special segments are not interpreted.
+
+The same script links a second original freestanding C program with the real
+PSL1GHT cellGcmSys and sys_fs stubs. It initializes one aligned 1 MiB IO
+aperture, obtains the context/control records, converts guest addresses to IO
+offsets, writes a clear and array draw, then observes GET catch up with PUT.
+Changing the mounted four-byte color changes its three output vertices. This
+C guest uses no private queue or presentation call. A separate bundled
+indexed guest uses the same three public GCM imports plus a project-specific
+cooperative frame boundary. There is no automatic fragment refill, async
+device, custom GPU shader, or commercial input.

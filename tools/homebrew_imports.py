@@ -6,13 +6,14 @@ STUB_BASE=0xdfe00000
 FS={0x718bf5f8:801,0x4d5ff8e2:802,0x2cb51f0d:804}
 
 # These private trap numbers connect generated guest thunks to the host pad
-# adapter. They are deliberately NOT presented as guest-visible LV2 numbers.
+# and GCM adapters. They are deliberately NOT presented as guest-visible LV2 numbers.
+GCM={0x15bae46b:0x4b00,0xa547adde:0x4b01,0x21ac3697:0x4b02}
 PAD={0x1cf98800:0x4a00,0x8b72cda1:0x4a01,0x4d9b75d5:0x4a02}
 
 def bind_imports(raw,segments,fetch,segment_type,error,with_io=False):
     """Validate the entire table before publishing any patched loader image."""
     modules={b'sys_fs\0':FS}
-    if with_io:modules[b'sys_io\0']=PAD
+    if with_io:modules.update({b'sys_io\0':PAD,b'cellGcmSys\0':GCM})
     shoff=struct.unpack_from('>Q',raw,40)[0]
     stride,count,names_idx=struct.unpack_from('>HHH',raw,58)
     if not shoff or stride!=64 or not 0<names_idx<count<=4096 or shoff+stride*count>len(raw):
@@ -37,7 +38,13 @@ def bind_imports(raw,segments,fetch,segment_type,error,with_io=False):
         tag,attrs,total,z1,z2,name,ids,slots,z3,z4,z5,z6=struct.unpack_from('>IHH9I',records,i)
         if (tag,attrs)!=(0x2c000001,9) or any((z1,z2,z3,z4,z5,z6)) or not 0<total<=128-len(bindings):
             raise error('unsupported function import record')
-        module=bytes(fetch(name,7,4))
+        # Module strings have different lengths, must end in NUL, and may
+        # terminate at the last byte of a file-backed mapping.
+        label=bytearray()
+        for j in range(32):
+            byte=fetch(name+j,1,4)[0];label.append(byte)
+            if byte==0:break
+        module=bytes(label)
         if module not in modules:raise error('unsupported import module')
         if ids%4 or slots%4:raise error('misaligned import table')
         tags=struct.unpack('>'+str(total)+'I',fetch(ids,4*total,4))

@@ -48,7 +48,7 @@ python3 - "$out/guest-frame-sequence.json" "$pid" <<'CHECK'
 import json,sys
 with open(sys.argv[1]) as f: p=json.load(f)
 assert p["app_pid"]==int(sys.argv[2]) and 0<p["left_guest_frame"]<p["right_guest_frame"], p
-assert p["queue_drains"]==p["right_guest_frame"] and p["queue_wraps"]>0 and p["queue_get"]>0x10000,p
+assert p["queue_drains"]==p["right_guest_frame"] and p["queue_wraps"]>0 and p["public_gcm"] and p["queue_get"] in (4096+96,4096+192),p
 assert p["array_frames"]==p["queue_drains"] and p["vertices_fetched"]==207*p["array_frames"],p
 assert p["indexed_frames"]==p["array_frames"] and p["indices_fetched"]==p["vertices_fetched"],p
 print("Same-process guest counters and indexed fetch evidence:",p)

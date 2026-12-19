@@ -27,3 +27,18 @@ sha256sum -c unchanged
     program.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs}.c "$root/examples/import_probe.c" -o run
 ./run
 python3 -B "$root/examples/check_psl1ght_layout.py" homebrew.elf
+
+# Same real CRT/ld/postlink, now two upstream stub libraries. No graphics
+# private ABI or synthetic syscall in the original guest.
+cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" -I"$sdk/ppu/sprx/libgcm_sys" "$sdk/ppu/sprx/common/exports.S" gcm.s
+"$as" -mcell -mregnames -a64 gcm.s -o gcm.o
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -S "$root/examples/psl1ght_gcm_guest.c" -o geometry.s
+"$as" -a64 geometry.s -o geometry.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o geometry.o stubs.o gcm.o meta.o -o scene.elf
+./postlink scene.elf
+python3 -B "$root/tools/ppu_aot.py" scene.elf --entry-format opd32 --bind-homebrew -o scene.c
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -pedantic -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+    scene.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,pad,ppu_pad}.c \
+    "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_gcm_probe.c" -lm -o gcm_guest
+./gcm_guest
