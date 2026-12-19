@@ -12,7 +12,7 @@ int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t
   uint8_t *p=calloc(size,1);
   if(!p) return PPU_ALLOC;
   if(n) memcpy(p,data,n);
-  s->regions[s->count++]=(PpuRegion){base,size,flags,p};
+  s->regions[s->count++]=(PpuRegion){base,size,flags,p,0};
   return PPU_OK;
 }
 void ppu_drop(PpuState *s){
@@ -32,6 +32,9 @@ int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
   uint64_t v=0;
   for(unsigned i=0;i<n;i++) v=(v<<8)|p[i];
   *out=v; return PPU_OK;
+}
+int ppu_writable(PpuState *s,uint64_t ea,unsigned n) {
+  return locate(s,ea,n,PPU_W)!=NULL;
 }
 int ppu_write(PpuState *s,uint64_t ea,unsigned n,uint64_t v) {
   uint8_t *p=locate(s,ea,n,PPU_W); if(!p)return PPU_MEMORY;

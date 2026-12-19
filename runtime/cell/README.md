@@ -40,3 +40,21 @@ Architecture references: [IBM SPU ISA](https://arcb.csc.ncsu.edu/~mueller/cluste
 ## CellPad normal-mode report encoder
 
 An embedding host can supply a six-byte physical or synthetic sample to `hb_cell_pad_poll` and receive a 132-byte big-endian [CellPadData](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h) record. Its `len` is 8 on first connection or change, and 0 for unchanged samples. The tests verify report bytes, disconnect/reconnect, buffer bounds and change detection. This host-side component is not automatically linked to guest imports or the iOS controller snapshot. Pressure, sensors, vibration, and full `sys_io` are not implemented.
+
+### User-memory ABI (default-container homebrew profile)
+
+The PPU dispatcher accepts stock syscall numbers 348 (allocate), 349 (free) and
+352 (query user memory). Allocation returns a big-endian 32-bit effective address
+through r5; r3 carries the signed status. Flags 0x200 and 0x400 select 64 KiB
+and 1 MiB pages; 0 defaults to 1 MiB. Query writes total and available bytes
+as two consecutive big-endian 32-bit fields. The profile gives each PPU run a
+32 MiB budget and uses first fit in the virtual range [0x10000000, 0x20000000).
+ELF mappings are never replaced or freed. Allocated pages are non-executable.
+The memory budget counts these allocations only; region table or virtual space
+limits can also prevent allocation. Free requires an exact live allocation base.
+Nothing persists once the guest run ends. Containers, mmapper and shared memory
+are not implemented. This is not a full PS3 memory layout.
+
+ABI references: [PSL1GHT memory wrappers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/sys/memory.h),
+[RPCS3 syscall table](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/lv2/lv2.cpp)
+and [public guest error codes](https://github.com/RPCS3/rpcs3/blob/master/rpcs3/Emu/Cell/ErrorCodes.h).

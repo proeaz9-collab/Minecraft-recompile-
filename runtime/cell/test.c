@@ -272,11 +272,61 @@ static void test_dma_tag_channels(void) {
     assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==mask);
 }
 
+/* Enter the same syscall adapter used by the translated iOS guest. */
+static uint64_t memcall(PpuState *p,uint32_t n,uint64_t a,uint64_t b,uint64_t c) {
+    p->r[11]=n; p->r[3]=a; p->r[4]=b; p->r[5]=c;
+    assert(ppu_lv2_dispatch(p,NULL)==PPU_OK);
+    return p->r[3];
+}
+static void test_user_memory(void) {
+    const uint64_t bad=UINT64_C(0xffffffff80010002),fault=UINT64_C(0xffffffff8001000d),
+        align=UINT64_C(0xffffffff80010010),nomem=UINT64_C(0xffffffff80010004);
+    PpuState p={0}; uint64_t a,b,v,stats;
+    const uint32_t slot=0x3000,info=slot+8,limit=0x02000000;
+    assert(ppu_map(&p,slot,32,PPU_R|PPU_W,NULL,0)==PPU_OK);
+    /* An ELF segment at the nominal first heap address must win. */
+    assert(ppu_map(&p,0x10000000,4,PPU_R,NULL,0)==PPU_OK);
+    assert(memcall(&p,352,info,0,0)==0);
+    assert(ppu_read(&p,info,8,&stats)==PPU_OK && stats==(((uint64_t)limit<<32)|limit));
+    assert(ppu_write(&p,slot,4,0xcafef00d)==PPU_OK);
+    assert(memcall(&p,348,0,0x200,slot)==align);
+    assert(memcall(&p,348,65537,0x200,slot)==align);
+    assert(memcall(&p,348,65536,0x100,slot)==bad);
+    assert(memcall(&p,348,UINT64_C(0x100000000),0x200,slot)==nomem);
+    assert(memcall(&p,348,65536,0x200,0x10000000)==fault); /* read-only */
+    assert(memcall(&p,348,65536,0x200,0x10010010)==fault); /* future mapping */
+    assert(memcall(&p,352,slot+28,0,0)==fault); /* crossing end cannot partially write */
+    assert(ppu_read(&p,slot+28,4,&v)==PPU_OK && v==0);
+    assert(ppu_read(&p,slot,4,&v)==PPU_OK && v==0xcafef00d && p.count==2);
+    assert(memcall(&p,348,65536,0x200,slot)==0);
+    assert(ppu_read(&p,slot,4,&a)==PPU_OK && a==0x10010000);
+    assert(memcall(&p,348,1048576,0x400,slot)==0);
+    assert(ppu_read(&p,slot,4,&b)==PPU_OK && b%1048576==0 && b>a);
+    assert(memcall(&p,352,info,0,0)==0);
+    assert(ppu_read(&p,info+4,4,&v)==PPU_OK && v==limit-65536-1048576);
+    assert(memcall(&p,348,limit,0,slot)==nomem);
+    assert(memcall(&p,349,0x10000000,0,0)==bad); /* not owned */
+    assert(memcall(&p,349,a+4,0,0)==bad);
+    assert(ppu_write(&p,a+65532,4,42)==PPU_OK);
+    assert(ppu_load_reserve(&p,a+65532,4,&v)==PPU_OK && v==42);
+    assert(memcall(&p,349,a,0,0)==0 && p.reservation_width==0);
+    assert(ppu_read(&p,a+65532,4,&v)==PPU_MEMORY && memcall(&p,349,a,0,0)==bad);
+    assert(memcall(&p,348,65536,0x200,slot)==0);
+    assert(ppu_read(&p,slot,4,&v)==PPU_OK && v==a);
+    assert(ppu_read(&p,a+65532,4,&v)==PPU_OK && v==0); /* fresh even when reused */
+    assert(memcall(&p,349,a,0,0)==0 && memcall(&p,349,b,0,0)==0);
+    assert(memcall(&p,352,info,0,0)==0);
+    assert(ppu_read(&p,info,8,&v)==PPU_OK && v==stats);
+    assert(memcall(&p,348,limit,0,slot)==0); /* full budget, default 1 MiB pages */
+    assert(memcall(&p,348,65536,0x200,slot)==nomem);
+    ppu_drop(&p);
+}
+
 int main(void) {
     test_mailbox_program(); test_count_and_fifo(); test_ls(); test_vector();
-    test_control(); test_lv2(); test_pad();
+    test_control(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
-    puts("cell: 12 SPU/MFC/LV2/CellPad test groups passed");
+    puts("cell: 13 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

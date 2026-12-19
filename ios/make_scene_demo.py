@@ -77,10 +77,19 @@ def program(corrupt=False):
     sc=0x44000002
     body=[
         li(11,0x4840),sc, d(28,3,9,255),li(7,4),x(9,9,7,539),  # shift = input.x >> 4
-        d(15,10,0,2),d(14,12,10,8),li(7,len(vertices)),x(7,9,0,467),
+        # Allocate a 64 KiB guest page using the stock sys_memory_allocate ABI.
+        # [sp+64] holds the returned 32-bit address. Stop on any guest error.
+        d(15,3,0,1),li(4,0x200),d(14,5,1,64),li(11,348),sc,
+        d(11,0,3,0),0x4c820020, # bnelr
+        d(32,8,1,64),d(15,10,0,2),d(14,12,8,0),d(14,5,10,0),
+        # Copy the original triangle packet to the new mapping as guest words.
+        li(7,len(packet)//4),x(7,9,0,467),
+        d(32,6,5,0),d(36,6,12,0),d(14,5,5,4),d(14,12,12,4),0x4200fff0,
+        d(14,12,8,8),li(7,len(vertices)),x(7,9,0,467),
         d(32,6,12,0),x(6,6,9,266),d(36,6,12,0),d(14,12,12,12),0x4200fff0,
         d(14,3,10,len(packet)),li(4,len(clear)),li(11,0x4841),sc, # valid GPU clear first
-        d(14,3,10,0),li(4,len(packet)),li(11,0x4844),sc,          # transactional draw
+        d(14,3,8,0),li(4,len(packet)),li(11,0x4844),sc,          # transactional draw
+        d(14,3,8,0),li(11,349),sc,d(11,0,3,0),0x4c820020,
         li(3,len(vertices)//3),0x4e800020,
     ]
     assert len(vertices)<=240
