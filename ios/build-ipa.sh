@@ -28,7 +28,7 @@ if [[ -n "$texture_source" ]];then
     if [[ -n "${HB_ELF:-}${HB_OPD32_ROOTS:-}" || "$spu_demo" == 1 ||
           "${HB_SCENE_DEMO:-0}" == 1 || "${HB_MARKER_DEMO:-0}" == 1 ||
           "${HB_STATIC_TLS:-0}" == 1 || "$bind_sysfs" == 1 ]];then
-        echo 'SPU texture profile is restricted to its two original fixture ELFs.' >&2;exit 2
+        echo 'SPU texture profile is restricted to its original fixture ELFs and indexed pack.' >&2;exit 2
     fi
     elf="$tmp/spu_texture.elf"; entry_format=opd32; bind_homebrew=1
     python3 -B ios/spu_texture_assets.py prepare "$texture_source" "$tmp" "$app"
@@ -74,7 +74,7 @@ fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
 if [[ "$texture_prepare" == 1 ]];then
     mkdir "$out/spu-texture-prepared"
-    install -m 644 "$tmp/guest.c" "$elf" "$app/texture.argb" "$app/texture_worker.elf" \
+    install -m 644 "$tmp/guest.c" "$elf" "$app/texture.hbpack" "$app/texture_worker.elf" \
         "$app/spu-texture-manifest.json" "$out/spu-texture-prepared"
     printf '%s\n' 'Prepared SPU texture inputs and translated C only: no Apple binary or IPA.'
     exit 0

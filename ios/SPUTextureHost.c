@@ -1,11 +1,11 @@
 #include "SPUTextureHost.h"
 
-bool hb_spu_texture_mount(HBGuestMachine *m,const void *palette,size_t palette_bytes,
+bool hb_spu_texture_mount(HBGuestMachine *m,const void *pack,size_t pack_bytes,
                           const void *worker,size_t worker_bytes){
-    if(!m || m->guest.opened || palette_bytes!=HB_SPU_TEXTURE_PALETTE_BYTES ||
+    if(!m || m->guest.opened || pack_bytes!=HB_SPU_TEXTURE_PACK_BYTES ||
        worker_bytes!=HB_SPU_TEXTURE_WORKER_BYTES)return false;
     CellFs fs=m->files;
-    if(!cell_fs_mount(&fs,"/app_home/texture.argb",palette,palette_bytes) ||
+    if(!cell_fs_mount(&fs,"/app_home/packs/texture.hbpack",pack,pack_bytes) ||
        !cell_fs_mount(&fs,"/app_home/texture-worker.elf",worker,worker_bytes))return false;
     m->files=fs;
     return true;

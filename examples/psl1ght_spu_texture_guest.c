@@ -1,5 +1,5 @@
-/* An original PPU/GCM program: mounted data feeds a genuine guest texture.
- * After initialization, only the public SPU group's DMA writes color texels.
+/* An original PPU/GCM program: indexed data feeds a genuine guest texture.
+ * The PPU selects two originals and the public SPU group's DMA edits texels.
  * No private presentation, host-provided output, or commercial file is used. */
 typedef unsigned u32;
 typedef unsigned long u64;
@@ -10,6 +10,7 @@ typedef struct {volatile u32 put,get,ref;} Control;
 extern int sysFsOpen(const char *,int,int *,void *,unsigned long);
 extern int sysFsRead(int,void *,unsigned long,unsigned long *);
 extern int sysFsClose(int);
+extern int sysFsLseek(int,long,int,unsigned long *);
 extern int gcmInitBodyEx(u32 *,u32,u32,const void *);
 extern int gcmGetConfiguration(u32 *);
 extern int gcmAddressToOffset(const void *,u32 *);
@@ -86,12 +87,32 @@ static int draw_texture(Context *c,Control *ctl,u32 out,u32 tex,u32 v){
     return flush(c,ctl,p);
 }
 
+static unsigned read_pack(int fd,u32 palette[2][4]){
+    u32 table[4];
+    u64 length=0,pos=0,size=0;
+    if(sysFsLseek(fd,0,2,&length) || sysFsLseek(fd,0,0,&pos) ||
+       sysFsRead(fd,table,sizeof table,&size) || size!=sizeof table)return 11;
+    if(table[0]!=0x54585031u || table[1]!=2)return 12; /* TXP1, two records */
+    for(unsigned j=0;j<2;j++){
+        const u32 offset=table[2+j];
+        if(offset<sizeof table || (offset&3) || (u64)offset+16>length)return 12;
+    }
+    if((u64)table[2]+16>table[3] && (u64)table[3]+16>table[2])return 12;
+    for(unsigned j=0;j<2;j++){
+        const u32 offset=table[2+j];
+        if(sysFsLseek(fd,(long)offset,0,&pos) || pos!=offset ||
+           sysFsRead(fd,palette[j],16,&size) || size!=16)return 11;
+        for(unsigned k=0;k<4;k++)if((palette[j][k]>>24)!=255)return 12;
+    }
+    return 0;
+}
+
 unsigned long _initialize(void){
-    int fd;u32 palette[4];u64 size=0;
-    if(sysFsOpen("/app_home/texture.argb",0,&fd,(void*)0,0))return 10;
-    int rc=sysFsRead(fd,palette,sizeof palette,&size);
-    if(sysFsClose(fd) || rc || size!=sizeof palette)return 11;
-    for(unsigned k=0;k<4;k++)if((palette[k]>>24)!=255)return 12;
+    int fd;u32 palette[2][4];
+    if(sysFsOpen("/app_home/packs/texture.hbpack",0,&fd,(void*)0,0))return 10;
+    unsigned asset_status=read_pack(fd,palette);
+    if(sysFsClose(fd) && !asset_status)asset_status=11;
+    if(asset_status)return asset_status;
     u32 ctx,cfg[6],out,to,vo;
     if(gcmInitBodyEx(&ctx,32768,sizeof io,io) || gcmGetConfiguration(cfg) || cfg[2]<8192 || cfg[3]!=sizeof io)return 13;
     volatile u32 *fb=(volatile u32 *)(u64)(cfg[0]+4096),*tex=io+0x80000/4,*v=io+0x90000/4;
@@ -111,7 +132,7 @@ unsigned long _initialize(void){
     }
     for(unsigned k=0;k<9;k++)fb[32*k+16]=0xffd137b1u;
     for(unsigned y=0;y<2;y++)for(unsigned x=0;x<16;x++)
-        tex[y*16+x]=x<2?palette[y*2+x]:0x0055ff00u;
+        tex[y*16+x]=x<2?palette[0][y*2+x]:0x0055ff00u;
 
     u32 group=0,row0=0,row1=0;
     if(setup_spu(tex,&group,&row0,&row1))return 17;
@@ -119,6 +140,8 @@ unsigned long _initialize(void){
     *p++=0x41d90;*p++=0xff152237;*p++=0x41d94;*p++=0xf0;
     if(flush(c,ctl,p))return 18;
     for(unsigned frame=0;frame<3;frame++){
+        if(frame==2)for(unsigned y=0;y<2;y++)for(unsigned x=0;x<2;x++)
+            tex[y*16+x]=palette[1][y*2+x];
         if(frame && run_spu(group,row0,row1,tex))return 19;
         if(draw_texture(c,ctl,out,to,vo))return 20;
         if(fb[2*32+4]!=tex[0] || fb[3*32+11]!=tex[1] ||

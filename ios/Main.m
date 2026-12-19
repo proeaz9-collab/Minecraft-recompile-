@@ -55,7 +55,7 @@
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
     HBGuestMachine _machine;
-    NSData *_bundleMesh,*_bundleMarker,*_texturePalette,*_textureWorker;
+    NSData *_bundleMesh,*_bundleMarker,*_texturePack,*_textureWorker;
     BOOL _spuTextureDemo,_spuTextureFailed; unsigned _spuTextureStep;
     CFTimeInterval _last;
 }
@@ -95,11 +95,11 @@
     }
     NSURL *textureProfile=[NSBundle.mainBundle URLForResource:@"spu-texture-manifest" withExtension:@"json"];
     if (textureProfile) {
-        NSURL *paletteURL=[NSBundle.mainBundle URLForResource:@"texture" withExtension:@"argb"];
+        NSURL *packURL=[NSBundle.mainBundle URLForResource:@"texture" withExtension:@"hbpack"];
         NSURL *workerURL=[NSBundle.mainBundle URLForResource:@"texture_worker" withExtension:@"elf"];
-        _texturePalette=paletteURL ? [NSData dataWithContentsOfURL:paletteURL] : nil;
+        _texturePack=packURL ? [NSData dataWithContentsOfURL:packURL] : nil;
         _textureWorker=workerURL ? [NSData dataWithContentsOfURL:workerURL] : nil;
-        if (!hb_spu_texture_mount(&_machine,_texturePalette.bytes,_texturePalette.length,
+        if (!hb_spu_texture_mount(&_machine,_texturePack.bytes,_texturePack.length,
                                   _textureWorker.bytes,_textureWorker.length)) {
             _status.text=@"Invalid original SPU texture assets";return;
         }
@@ -236,7 +236,7 @@
             @"guest_open":@((BOOL)(_machine.guest.opened!=0)),@"scanout_valid":@((BOOL)_scanout.valid),
             @"id":@(_scanout.id),@"flips":@(_machine.queue.flips),@"drains":@(_machine.queue.drains),
             @"texture_draws":@(_machine.queue.texture_draws),@"texture_samples":@(_machine.queue.texture_samples),
-            @"palette_bytes":@(_texturePalette.length),@"worker_bytes":@(_textureWorker.length)
+            @"pack_bytes":@(_texturePack.length),@"worker_bytes":@(_textureWorker.length)
         };
         NSData *json=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
         [json writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-spu-texture-proof-%u.json",step]] atomically:YES];

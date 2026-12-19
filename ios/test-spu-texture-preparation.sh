@@ -15,8 +15,8 @@ python3 -B ios/spu_texture_assets.py verify "$prepared/spu_texture.elf" "$prepar
     examples/psl1ght_spu_texture_probe.c -lm -o "$out/spu_texture_host"
 export HB_SPU_TEXTURE_FRAMES="$out" HB_SPU_TEXTURE_BGRA=1
 if [[ -n "${HB_SPU_TEXTURE_RUNNER:-}" ]];then
-    "$HB_SPU_TEXTURE_RUNNER" "$out/spu_texture_host" "$prepared/texture_worker.elf" "$prepared/texture.argb"
+    "$HB_SPU_TEXTURE_RUNNER" "$out/spu_texture_host" "$prepared/texture_worker.elf" "$prepared/texture.hbpack"
 else
-    "$out/spu_texture_host" "$prepared/texture_worker.elf" "$prepared/texture.argb"
+    "$out/spu_texture_host" "$prepared/texture_worker.elf" "$prepared/texture.hbpack"
 fi
 "${HB_VERIFY_PYTHON:-python3}" -B ios/check_spu_texture_local.py "$out"

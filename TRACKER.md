@@ -916,3 +916,14 @@ slashes, traversal spellings and refusal to traverse a plain file.
 The compiled resource loader scopes its listing to `/app_home/packs/ui`
 and reads the payload offset from a mounted index. Two distinct offsets,
 a short payload, an invalid index and a missing file are tested.
+
+66. **Local: an indexed resource pack selects visible homebrew textures.**
+The original PPU texture guest reads a two-record table from a mounted
+pack and seeks to two separated palettes. Across three real GCM software
+scanouts it shows the first palette, updates it through the stalled SPU
+PUT list, then switches to the second palette and runs the same update.
+Swapping the offsets alone reverses the palettes. Bad headers, out-of-bounds
+or overlapping records, truncation and invalid colors fail before scanout.
+The tested iOS preparation profile pins the guest, worker and pack and
+produces the same BGRA frames locally; neither Xcode nor an Apple device
+was used.

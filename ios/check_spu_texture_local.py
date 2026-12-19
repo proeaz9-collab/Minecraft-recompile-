@@ -1,11 +1,32 @@
 """Test the screenshot checker with actual Linux BGRA frames on artificial canvases."""
 import sys
 from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 from PIL import Image
 from verify_spu_texture_screenshot import expected, pixels
+from spu_texture_assets import MANIFEST, PACK_FILE, PPU_ELF, WORKER_ELF, require_bundle
+
+
+def reject_altered_pack(out):
+    prepared = out / "spu-texture-prepared"
+    pack = (prepared / PACK_FILE).read_bytes()
+    with TemporaryDirectory() as temp:
+        changed = Path(temp)
+        for name in (MANIFEST, WORKER_ELF):
+            copyfile(prepared / name, changed / name)
+        (changed / PACK_FILE).write_bytes(pack[:8] + pack[12:16] + pack[8:12] + pack[16:])
+        try:
+            require_bundle(prepared / PPU_ELF, changed)
+        except ValueError as exc:
+            if str(exc).startswith(PACK_FILE + ":"):
+                return
+            raise
+        raise AssertionError("the packaged profile accepted a different pack index")
 
 
 def main(out):
+    reject_altered_pack(out)
     previous = None
     for step in range(1, 4):
         data = (out / f"spu-texture-{step-1}.bgra").read_bytes()
@@ -37,7 +58,7 @@ def main(out):
             else:
                 raise AssertionError("screenshot checker accepted a different frame")
     print("Portable only: all BGRA pixels match, 32 texels changed per pass; "
-          "9 artificial-canvas checks passed and 9 wrong-frame checks rejected.")
+          "9 artificial-canvas checks passed, 9 wrong-frame checks and one altered pack rejected.")
 
 
 if __name__ == "__main__":

@@ -1,19 +1,23 @@
-"""Package exactly the two original SPU texture fixture ELFs verified on Linux."""
+"""Build the original indexed texture pack and verify the iOS preparation inputs."""
 import argparse
 import hashlib
 import json
+import struct
 from pathlib import Path
 
-PROFILE = "original-psl1ght-spu-list-stall-texture"
+PROFILE = "original-psl1ght-spu-indexed-texture"
 PPU_ELF = "spu_texture.elf"
 WORKER_ELF = "texture_worker.elf"
-PALETTE_FILE = "texture.argb"
+PACK_FILE = "texture.hbpack"
 MANIFEST = "spu-texture-manifest.json"
-PALETTE = bytes.fromhex("ff8a1e33 ff298345 ff24517e ff875d22")
-# The unchanged original PPU program and the list-stall worker. Verify both.
+PACK = (struct.pack(">4sIII", b"TXP1", 2, 20, 44) +
+        bytes.fromhex("ac038b11 ff8a1e33 ff298345 ff24517e ff875d22"
+                      " 91ac37e2 546b08fa ff1c668c ffb44f40 ff507340 ff472b86 72b055fa"))
+# Pin the compiled fixture and the list-stall worker along with the exact pack.
 INPUTS = {
-    PPU_ELF: (135568, "090c72222879d986adde837ced220d4936b45c388744c239e0d05901ec31530e"),
+    PPU_ELF: (135720, "38de5600ecd2283a2337f0ce2771d3bff14e9b21bde24d1837ca3237b1e81415"),
     WORKER_ELF: (484, "2dffcd740ff41b61bf7782f91c0f53ce3fe5131a0f8e692912d8055f7c179f43"),
+    PACK_FILE: (len(PACK), hashlib.sha256(PACK).hexdigest()),
 }
 
 
@@ -35,27 +39,26 @@ def load_input(path, name):
 def manifest():
     return {
         "profile": PROFILE, "frame_count": 3, "frame_width": 16, "frame_height": 9,
-        "changed_texels_per_pass": 32,
+        "changed_texels_per_pass": 32, "palette_count": 2,
         "assets": {name: {"bytes": length, "sha256": sha} for name, (length, sha) in
-                   {**INPUTS, PALETTE_FILE: (len(PALETTE), digest(PALETTE))}.items()},
+                   INPUTS.items()},
     }
 
 
 def prepare(source, staging, bundle):
     ppu = load_input(source / PPU_ELF, PPU_ELF)
     worker = load_input(source / WORKER_ELF, WORKER_ELF)
+    pack = load_input(source / PACK_FILE, PACK_FILE)
     (staging / PPU_ELF).write_bytes(ppu)
     (bundle / WORKER_ELF).write_bytes(worker)
-    (bundle / PALETTE_FILE).write_bytes(PALETTE)
+    (bundle / PACK_FILE).write_bytes(pack)
     (bundle / MANIFEST).write_text(json.dumps(manifest(), indent=2) + "\n", encoding="utf-8")
 
 
 def require_bundle(ppu, bundle):
     load_input(ppu, PPU_ELF)
     load_input(bundle / WORKER_ELF, WORKER_ELF)
-    with (bundle / PALETTE_FILE).open("rb") as f:
-        if f.read(len(PALETTE) + 1) != PALETTE:
-            raise ValueError("incorrect original palette")
+    load_input(bundle / PACK_FILE, PACK_FILE)
     if json.loads((bundle / MANIFEST).read_text(encoding="utf-8")) != manifest():
         raise ValueError("incorrect original SPU texture bundle manifest")
 
@@ -63,6 +66,7 @@ def require_bundle(ppu, bundle):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="mode", required=True)
+    sub.add_parser("make-pack").add_argument("output", type=Path)
     for mode in ("prepare", "verify"):
         cmd = sub.add_parser(mode)
         cmd.add_argument("source", type=Path)
@@ -71,7 +75,9 @@ def main():
         cmd.add_argument("bundle", type=Path)
     args = p.parse_args()
     try:
-        if args.mode == "prepare":
+        if args.mode == "make-pack":
+            args.output.write_bytes(PACK)
+        elif args.mode == "prepare":
             prepare(args.source, args.staging, args.bundle)
         else:
             require_bundle(args.source, args.bundle)

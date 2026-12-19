@@ -5,12 +5,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const uint8_t palette[]={0xff,0x8a,0x1e,0x33,0xff,0x29,0x83,0x45,0xff,0x24,0x51,0x7e,0xff,0x87,0x5d,0x22};
-
-static uint32_t texel(unsigned frame,unsigned col,unsigned row,bool control){
-    static const uint32_t base[2][2]={{0xff8a1e33u,0xff298345u},{0xff24517eu,0xff875d22u}};
-    if(control && col)return base[row][col];
-    return base[row][col]+frame*(row?0x00000826u:0x00100400u);
+static uint32_t texel(unsigned frame,unsigned col,unsigned row,bool control,bool swapped){
+    static const uint32_t base[2][2][2]={
+        {{0xff8a1e33u,0xff298345u},{0xff24517eu,0xff875d22u}},
+        {{0xff1c668cu,0xffb44f40u},{0xff507340u,0xff472b86u}}
+    };
+    const unsigned palette=(frame==2)!=swapped;
+    const uint32_t delta=frame && !(control && col) ? (row?0x00000826u:0x00100400u) : 0;
+    return base[palette][row][col]+delta;
 }
 static void dump(unsigned frame,const HBScanout *b){
     const char *out=getenv("HB_SPU_TEXTURE_FRAMES");
@@ -32,35 +34,20 @@ static void dump(unsigned frame,const HBScanout *b){
         assert(fwrite(pixels,1,sizeof pixels,f)==sizeof pixels && fclose(f)==0);
     }
 }
-static void rejected(const uint8_t *pal,size_t pn,const uint8_t *spu,size_t sn,unsigned reason){
+static void rejected(const uint8_t *pack,size_t pn,const uint8_t *spu,size_t sn,unsigned reason){
     HBGuestMachine m={0};HBGuestEffects e={0};uint64_t result=0;
-    if(pal)assert(cell_fs_mount(&m.files,"/app_home/texture.argb",pal,pn));
+    if(pack)assert(cell_fs_mount(&m.files,"/app_home/packs/texture.hbpack",pack,pn));
     if(spu)assert(cell_fs_mount(&m.files,"/app_home/texture-worker.elf",spu,sn));
     assert(hb_machine_frame(&m,15000,0,&result,&e)==PPU_OK && result==reason);
-    assert(!m.guest.opened && !m.queue.flips && !e.scanout.valid && !e.has_scene && !e.has_clear);
+    assert(!m.guest.opened && !m.queue.flips && !m.queue.texture_draws &&
+           !e.scanout.valid && !e.has_scene && !e.has_clear);
     hb_machine_reset(&m);
 }
-int main(int argc,char **argv){
-    const bool control=argc==3 && !strcmp(argv[2],"--no-retarget");
-    assert(argc==2 || argc==3);FILE *f=fopen(argv[1],"rb");assert(f);
-    uint8_t worker[HB_SPU_TEXTURE_WORKER_BYTES+1];size_t n=fread(worker,1,sizeof worker,f);
-    assert(n>0x100 && n<sizeof worker && feof(f) && fclose(f)==0);
-    uint8_t packaged_palette[sizeof palette+1];
-    const uint8_t *mounted_palette=palette;
-    if(argc==3 && !control){
-        f=fopen(argv[2],"rb");assert(f);
-        assert(fread(packaged_palette,1,sizeof packaged_palette,f)==sizeof palette && feof(f) && fclose(f)==0);
-        assert(memcmp(packaged_palette,palette,sizeof palette)==0);
-        mounted_palette=packaged_palette;
-    }
-    rejected(NULL,0,worker,n,10);
-    rejected(palette,sizeof palette-1,worker,n,11);
-    rejected(palette,sizeof palette,NULL,0,17);
-    rejected(palette,sizeof palette,worker,n-1,17);
+static void check_frames(const uint8_t *pack,const uint8_t *worker,size_t n,bool control,bool swapped){
     HBGuestMachine m={0};
-    assert(!hb_spu_texture_mount(&m,palette,sizeof palette,worker,n-1) && m.files.count==0);
-    assert(!hb_spu_texture_mount(&m,palette,sizeof palette,NULL,n) && m.files.count==0);
-    assert(hb_spu_texture_mount(&m,mounted_palette,sizeof palette,worker,n));
+    assert(!hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,worker,n-1) && m.files.count==0);
+    assert(!hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,NULL,n) && m.files.count==0);
+    assert(hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,worker,n));
     {
         uint64_t r=99;HBScanout b={0};
         assert(!hb_spu_texture_step(&m,2,&r,&b) && r==99 && !b.valid && !m.guest.opened);
@@ -77,26 +64,54 @@ int main(int argc,char **argv){
         unsigned changed=0;
         for(unsigned y=0;y<9;y++)for(unsigned x=0;x<16;x++){
             const unsigned i=y*16+x;
-            uint32_t want=x>=4 && x<12 && y>=2 && y<6?texel(frame,(x-4)/4,(y-2)/2,control):0xff152237u;
+            uint32_t want=x>=4 && x<12 && y>=2 && y<6?texel(frame,(x-4)/4,(y-2)/2,control,swapped):0xff152237u;
             assert(b.argb[i]==want);
             if(frame && b.argb[i]!=previous[i])changed++;
             previous[i]=b.argb[i];
         }
-        assert(changed==(frame?(control?16u:32u):0u));
+        assert(changed==(frame ? (frame==1 && control ? 16u : 32u) : 0u));
         const PpuSpuGroups *book=&m.guest.cpu.spu_groups;
         assert(book->slots[0].threads==2 && !book->slots[0].awaiting_join &&
                !book->slots[0].ready[0].exit_ready && !book->slots[0].ready[1].exit_ready);
         assert(book->images[0].refs==2 && !book->images[0].open);
         uint64_t sample,guard;
-        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80000,4,&sample)==PPU_OK && sample==texel(frame,0,0,control));
-        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80044,4,&sample)==PPU_OK && sample==texel(frame,1,1,control));
+        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80000,4,&sample)==PPU_OK && sample==texel(frame,0,0,control,swapped));
+        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80044,4,&sample)==PPU_OK && sample==texel(frame,1,1,control,swapped));
         assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80048,4,&guard)==PPU_OK && guard==0x0055ff00u);
-        dump(frame,&b);
+        if(!swapped)dump(frame,&b);
     }
     HBScanout b={0};uint64_t r=0;
     assert(hb_spu_texture_step(&m,4,&r,&b) && r==42 && !b.valid && !m.guest.opened);
     assert(!hb_spu_texture_step(&m,4,&r,&b) && r==42 && !b.valid && !m.guest.opened);
     hb_machine_reset(&m);
-    if(control)puts("Public SPU texture control: no edit at the DMA stall; unchanged right column, 16 changed pixels per pass.");
-    else puts("Public SPU texture: 432 verified pixels, 32 changed per pass after editing the stalled DMA list; guards and cleanup verified.");
+}
+
+int main(int argc,char **argv){
+    assert(argc==3 || (argc==4 && !strcmp(argv[3],"--no-retarget")));
+    const bool control=argc==4;
+    FILE *f=fopen(argv[1],"rb");assert(f);
+    uint8_t worker[HB_SPU_TEXTURE_WORKER_BYTES+1];size_t n=fread(worker,1,sizeof worker,f);
+    assert(n==HB_SPU_TEXTURE_WORKER_BYTES && feof(f) && fclose(f)==0);
+    uint8_t pack[HB_SPU_TEXTURE_PACK_BYTES+1],alt[HB_SPU_TEXTURE_PACK_BYTES];
+    f=fopen(argv[2],"rb");assert(f);
+    assert(fread(pack,1,sizeof pack,f)==sizeof alt && feof(f) && fclose(f)==0);
+    rejected(NULL,0,worker,n,10);
+    rejected(pack,15,worker,n,11);
+    rejected(pack,59,worker,n,12);
+    rejected(pack,sizeof alt,NULL,0,17);
+    rejected(pack,sizeof alt,worker,n-1,17);
+    memcpy(alt,pack,sizeof alt);alt[0]='X';
+    rejected(alt,sizeof alt,worker,n,12);
+    memcpy(alt,pack,sizeof alt);alt[11]=60; /* first offset points past the pack */
+    rejected(alt,sizeof alt,worker,n,12);
+    memcpy(alt,pack,sizeof alt);alt[15]=24; /* second region overlaps first */
+    rejected(alt,sizeof alt,worker,n,12);
+    memcpy(alt,pack,sizeof alt);alt[44]=0; /* invalid alpha in second palette */
+    rejected(alt,sizeof alt,worker,n,12);
+    check_frames(pack,worker,n,control,false);
+    memcpy(alt,pack,sizeof alt);
+    memcpy(alt+8,pack+12,4);memcpy(alt+12,pack+8,4);
+    check_frames(alt,worker,n,control,true);
+    if(control)puts("SPU texture control: no edit at DMA pause changes 16 pixels; the indexed palette swap still changes 32.");
+    else puts("Indexed SPU texture: two palettes change rendered pixels, swapping only offsets reverses them, and malformed packs never flip.");
 }

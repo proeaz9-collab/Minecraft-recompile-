@@ -115,7 +115,8 @@ if [[ -n "${HB_MARKER_OUTPUT:-}" ]];then cp marker.elf "$HB_MARKER_OUTPUT";fi
 ./postlink spu_texture.elf
 python3 -B "$root/examples/make_spu_texture_fixture.py" texture_worker.elf
 python3 -B "$root/examples/make_spu_texture_fixture.py" texture_control.elf --no-retarget
-sha256sum spu_texture.elf texture_worker.elf > unchanged
+python3 -B "$root/ios/spu_texture_assets.py" make-pack texture.hbpack
+sha256sum spu_texture.elf texture_worker.elf texture.hbpack > unchanged
 python3 -B "$root/tools/ppu_aot.py" spu_texture.elf --entry-format opd32 --bind-homebrew -o spu_texture.c
 sha256sum -c unchanged
 "${HB_SPU_TEXTURE_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
@@ -124,6 +125,6 @@ sha256sum -c unchanged
 run_texture(){
     if [[ -n "${HB_SPU_TEXTURE_RUNNER:-}" ]];then "$HB_SPU_TEXTURE_RUNNER" ./spu_texture "$@";else ./spu_texture "$@";fi
 }
-run_texture texture_worker.elf
-HB_SPU_TEXTURE_FRAMES="${HB_SPU_TEXTURE_CONTROL_FRAMES:-}" run_texture texture_control.elf --no-retarget
-if [[ -n "${HB_SPU_TEXTURE_OUTPUT:-}" ]];then cp spu_texture.elf texture_worker.elf "$HB_SPU_TEXTURE_OUTPUT/";fi
+run_texture texture_worker.elf texture.hbpack
+HB_SPU_TEXTURE_FRAMES="${HB_SPU_TEXTURE_CONTROL_FRAMES:-}" run_texture texture_control.elf texture.hbpack --no-retarget
+if [[ -n "${HB_SPU_TEXTURE_OUTPUT:-}" ]];then cp spu_texture.elf texture_worker.elf texture.hbpack "$HB_SPU_TEXTURE_OUTPUT/";fi

@@ -4,10 +4,11 @@ import json
 from pathlib import Path
 from PIL import Image
 from verify_scene_screenshot import canvas, distance
-from spu_texture_assets import INPUTS, PALETTE, WORKER_ELF
+from spu_texture_assets import INPUTS, PACK_FILE, WORKER_ELF
 
 BG = (0x15, 0x22, 0x37)
-BASE = ((0x8A1E33, 0x298345), (0x24517E, 0x875D22))
+BASE = (((0x8A1E33, 0x298345), (0x24517E, 0x875D22)),
+        ((0x1C668C, 0xB44F40), (0x507340, 0x472B86)))
 DELTA = (0x100400, 0x000826)
 
 
@@ -15,7 +16,7 @@ def expected(step, x, y):
     if not (4 <= x < 12 and 2 <= y < 6):
         return BG
     col, row = (x - 4) // 4, (y - 2) // 2
-    color = BASE[row][col] + (step - 1) * DELTA[row]
+    color = BASE[step == 3][row][col] + (DELTA[row] if step > 1 else 0)
     return ((color >> 16) & 255, (color >> 8) & 255, color & 255)
 
 
@@ -43,7 +44,7 @@ def proof(row, step, pid, renderer):
         "guest_open": not done, "scanout_valid": not done, "id": 0 if done else 4,
         "flips": 0 if done else step, "drains": 0 if done else step + 1,
         "texture_draws": 0 if done else step, "texture_samples": 0 if done else step * 32,
-        "palette_bytes": len(PALETTE), "worker_bytes": INPUTS[WORKER_ELF][0],
+        "pack_bytes": INPUTS[PACK_FILE][0], "worker_bytes": INPUTS[WORKER_ELF][0],
     }
     for key, want in expected_row.items():
         got = row.get(key)
