@@ -231,6 +231,9 @@ def translate(pc,w):
         xo=(w>>1)&1023; xa=(w>>1)&31; frc=(w>>6)&31
         ft=f's->f[{rt}]';fa=f's->f[{ra}]';fb=f's->f[{rb}]';fc=f's->f[{frc}]'
         if rc:fail('floating record and FPSCR modes unsupported')
+        if xa in (28,29,30,31):
+            subtract=int(xa in (28,30)); negate=int(xa in (30,31))
+            return straight(f'{ft}=ppu_fma64({fa},{fc},{fb},{subtract},{negate});')
         if xa in (18,20,21,25):
             if (rb if xa==25 else frc):fail('reserved floating arithmetic field')
             sym={18:'/',20:'-',21:'+',25:'*'}[xa]

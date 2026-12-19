@@ -29,7 +29,7 @@ class PpuTests(unittest.TestCase):
             (t/'main.c').write_text(host+'\n')
             subprocess.run([*CC,'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
                            '-I',str(ROOT/'runtime'),str(t/'guest.c'),str(ROOT/'runtime/ppu.c'),
-                           str(t/'main.c'),'-o',str(t/'host')],check=True)
+                           str(t/'main.c'),'-lm','-o',str(t/'host')],check=True)
             return tuple(map(int,subprocess.check_output([*HOST_RUNNER,str(t/'host')]).split()))
     def test_word_rotate_wrap_insert_and_variable_count(self):
         def m(op,rs,ra,n,b,e):return op<<26|rs<<21|ra<<16|n<<11|b<<6|e<<1
@@ -295,6 +295,27 @@ class PpuTests(unittest.TestCase):
         exp=struct.unpack('>Q',struct.pack('>d',95.0))[0]
         self.assertEqual(self.run_guest(fixture(words,data)),(0,exp))
         self.assertEqual(self.run_guest(fixture([d(15,4,0,3),d(50,1,4,0),BLR]))[0],3)
+
+    def test_fused_double_precision_rounding_and_operand_alias(self):
+        # FRT aliases FRC: all original inputs must be read before the store.
+        def fused(op,a,c,b,rc=0,primary=63):
+            instr=(primary<<26)|(2<<21)|(1<<16)|(3<<11)|(2<<6)|(op<<1)|rc
+            words=[d(15,4,0,2),d(50,1,4,0),d(50,2,4,8),d(50,3,4,16),
+                   instr,d(54,2,4,24),d(58,3,4,24),BLR]
+            return fixture(words,struct.pack('>ddd',a,c,b))
+        a,c=1+2**-27,1-2**-27
+        for op,b,want in ((29,-1,-2**-54),(28,1,-2**-54),(31,-1,2**-54),(30,1,2**-54),
+                          (30,1,-0.0)):
+            with self.subTest(op=op,want=want):
+                x,y=(1,1) if want==0 else (a,c)
+                check=int.from_bytes(struct.pack('>d',want),'big')
+                self.assertEqual(self.run_guest(fused(op,x,y,b)),(0,check))
+        largest=float.fromhex('0x1.fffffffffffffp+1023')
+        self.assertEqual(self.run_guest(fused(28,largest,2,largest)),(0,0x7fefffffffffffff))
+        with self.assertRaisesRegex(InputError,'floating record'):
+            generate(fused(29,a,c,-1,rc=1))
+        with self.assertRaises(InputError):
+            generate(fused(29,a,c,-1,primary=59)) # no single-precision fused profile
 
     def test_fcmpu_unordered_and_toward_zero(self):
         addr=d(15,4,0,2)

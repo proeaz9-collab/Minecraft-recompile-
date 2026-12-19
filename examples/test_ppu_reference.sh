@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 source examples/abi_target.sh
 case "${1:-}" in
     fpu) fixture=examples/fpu_guest.c; label="scalar floating-point" ;;
+    fused) fixture=examples/fused_guest.c; label="fused double-precision multiply-add/subtract" ;;
     sra) fixture=examples/sra_guest.c; label="signed arithmetic shifts" ;;
     cr) fixture=examples/cr_branch_homebrew.c; label="condition-register-controlled branches" ;;
     endian) fixture=examples/endian_header_homebrew.c; label="mixed-endian binary header" ;;
@@ -13,7 +14,7 @@ case "${1:-}" in
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     divide) fixture=examples/divide_guest.c; label="signed and unsigned integer division" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|fused|atomics|divide|cache-zero|rotword|clz|sra|cr|endian" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -22,8 +23,10 @@ as="${PPC_AS:-powerpc64-linux-gnu-as}"
 ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
 cc="${HB_REFERENCE_TEST_CC:-${HB_ABI_TEST_CC:-${CC:-cc}}}"
 qemu="${QEMU_PPC64:-qemu-ppc64}"
+contract=off
+if [[ "${1:-}" == fused ]];then contract=fast;fi
 "$clang" --target=powerpc64-linux-gnu -mabi=elfv2 -mcpu=970 -ffreestanding -O1 -g0 \
-    -ffp-contract=off -fno-addrsig -fno-stack-protector -fno-pie \
+    -ffp-contract="$contract" -fno-addrsig -fno-stack-protector -fno-pie \
     -S "$fixture" -o "$d/guest.s"
 if [[ "${1:-}" == rotword ]]; then
     # Positive control: the real compiler actually selected a word rotate.
@@ -52,11 +55,16 @@ if [[ "${1:-}" == divide ]]; then
     done
     grep -Eq '^[[:space:]]*divdo[.][[:space:]]' "$d/guest.s"
 fi
+if [[ "${1:-}" == fused ]];then
+    for op in fmadd fmsub fnmadd fnmsub;do
+        grep -Eq "^[[:space:]]*$op[[:space:]]" "$d/guest.s"
+    done
+fi
 "$as" -a64 -o "$d/guest.o" "$d/guest.s"
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"
 python3 -B tools/ppu_aot.py "$d/guest.elf" -o "$d/guest.c"
 "$cc" -std=c11 -Wall -Wextra -Werror -pedantic -Iruntime \
-    runtime/ppu.c "$d/guest.c" examples/run.c -o "$d/native"
+    runtime/ppu.c "$d/guest.c" examples/run.c -lm -o "$d/native"
 if [[ -n "${HB_REFERENCE_TEST_RUNNER:-}" ]];then
     translated="$("$HB_REFERENCE_TEST_RUNNER" "$d/native")"
 else

@@ -6,6 +6,7 @@
  */
 #include "ppu.h"
 #include <float.h>
+#include <math.h>
 #include <string.h>
 
 _Static_assert(FLT_RADIX==2 && FLT_MANT_DIG==24 && FLT_MAX_EXP==128 && sizeof(float)==4,
@@ -17,6 +18,13 @@ static inline double ppu_f64(uint64_t bits) { double v; memcpy(&v,&bits,sizeof v
 static inline uint64_t ppu_fbits(double v) { uint64_t bits; memcpy(&bits,&v,sizeof bits); return bits; }
 static inline double ppu_f32(uint32_t bits) { float v; memcpy(&v,&bits,sizeof v); return (double)v; }
 static inline uint32_t ppu_f32bits(double v) { float f=(float)v; uint32_t b; memcpy(&b,&f,sizeof b); return b; }
+static inline uint64_t ppu_fma64(uint64_t raw_a,uint64_t raw_c,uint64_t raw_b,
+                                int subtract,int negate) {
+    const double a=ppu_f64(raw_a), c=ppu_f64(raw_c), b=ppu_f64(raw_b);
+    const double result=fma(a,c,subtract && !isnan(b) ? -b : b);
+    /* Negate after rounding, without deliberately flipping a NaN sign. */
+    return ppu_fbits(negate && !isnan(result) ? -result : result);
+}
 static inline uint64_t ppu_fctiwz(double v) {
     /* Power defines low 32 result bits; pick a stable fill for undefined upper bits. */
     uint32_t low;

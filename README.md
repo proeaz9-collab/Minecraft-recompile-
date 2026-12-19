@@ -92,6 +92,17 @@ With Clang, GNU PowerPC64 binutils and QEMU user-mode, run
 a genuine big-endian PowerPC64 ELF. The translated run and the original
 instructions run through the independent PowerPC64 CPU both return 42.
 
+### Fused double-precision PPE arithmetic
+
+`fmadd`, `fmsub`, `fnmadd` and `fnmsub` use one binary64 rounding in the
+ordinary nearest-even profile. Negated forms negate the rounded numeric
+result. This does not add FPSCR controls, floating record forms, binary32
+fused operations or guarantees for NaN payloads. Link generated C using
+these instructions with the host math library (`-lm` on Linux). Run
+`bash examples/test_ppu_reference.sh fused` for the independent PowerPC
+comparison, including a cancellation result that is lost by separate
+multiply and add. See [IBM's floating multiply-add reference](https://www.ibm.com/docs/en/aix/7.3.0?topic=set-fmadd-fma-floating-multiply-add-instruction).
+
 ### Cooperative PPU atomics
 
 Readable homebrew can use 32- and 64-bit load-reserve/store-conditional
