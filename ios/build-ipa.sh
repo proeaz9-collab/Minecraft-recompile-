@@ -29,7 +29,7 @@ args=(-target arm64-apple-ios15.0 -isysroot "$sdk" -O2 -I runtime -I runtime/cel
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
 "$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
 "$cc" "${args[@]}" "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/surface.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/menu.o" "$tmp/app.o" \
-    -framework Foundation -framework UIKit -framework GameController \
+    -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
 plutil -lint "$app/Info.plist"
