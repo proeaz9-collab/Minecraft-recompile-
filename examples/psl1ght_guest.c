@@ -1,19 +1,30 @@
-/* Original freestanding program. The four called functions come exclusively
+/* Original freestanding program. The five called functions come exclusively
  * from unmodified PSL1GHT import stubs; this file contains no syscall or
  * knowledge of descriptors, NIDs, module records or emulator trap values. */
 extern int sysFsOpen(const char *,int,int *,void *,unsigned long);
 extern int sysFsRead(int,void *,unsigned long,unsigned long *);
 extern int sysFsClose(int);
 extern int sysFsLseek(int,long,int,unsigned long *);
+/* The public PSL1GHT sysFSStat layout, declared here without a host libc. */
+typedef struct __attribute__((packed)) {
+    int mode,uid,gid;
+    long atime,mtime,ctime;
+    unsigned long size,blksize;
+} FsStat;
+_Static_assert(sizeof(FsStat)==52 && __builtin_offsetof(FsStat,size)==36,"PPU sysFSStat layout");
+extern int sysFsFstat(int,FsStat *);
 unsigned long _initialize(void) {
     int fd;
     int status=sysFsOpen("/app_home/data.bin",0,&fd,(void *)0,0);
     if(status)return (unsigned long)(long)status;
     unsigned word=0;unsigned long n=0,pos=0,len=0;
+    FsStat metadata;
     status=sysFsLseek(fd,0,2,&len);
     if(!status)status=sysFsLseek(fd,5,0,&pos);
     if(!status && pos==5)status=sysFsLseek(fd,-1,1,&pos);
-    if(!status && pos==4 && len>=4)status=sysFsRead(fd,&word,4,&n);
+    if(!status)status=sysFsFstat(fd,&metadata);
+    if(!status && pos==4 && metadata.size==len && metadata.mode==0100444 && len>=4)
+        status=sysFsRead(fd,&word,4,&n); /* fstat must not move the cursor */
     int closed=sysFsClose(fd);
     if(status)return (unsigned long)(long)status;
     if(closed)return (unsigned long)(long)closed;

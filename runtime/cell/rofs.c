@@ -89,9 +89,24 @@ static uint32_t seek_file(PpuState *s,CellFs *fs,size_t k) {
     return 0;
 }
 
+static void stat_field(uint8_t *out,size_t width,uint64_t value) {
+    while(width){out[--width]=(uint8_t)value;value>>=8;}
+}
+
+static uint32_t stat_file(PpuState *s,const CellAsset *a,uint64_t out) {
+    /* sysFSStat is a 52-byte PPU record, not the host's struct stat.
+       UID, GID and timestamps of immutable mounted assets are synthetic. */
+    uint8_t stat[52]={0};
+    stat_field(stat,4,0100444); /* regular file, readable, not writable */
+    stat_field(stat+36,8,a->length);
+    stat_field(stat+44,8,4096); /* virtual preferred block size */
+    if(!out || ppu_store_bytes(s,out,stat,sizeof stat)!=PPU_OK)return E_FAULT;
+    return 0;
+}
+
 uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
     if(s->r[11]==801)return open_file(s,fs);
-    if(s->r[11]!=802 && s->r[11]!=804 && s->r[11]!=818)return E_ARG;
+    if(s->r[11]!=802 && s->r[11]!=804 && s->r[11]!=809 && s->r[11]!=818)return E_ARG;
     uint64_t fd=s->r[3],buf=s->r[4],want=s->r[5],count_out=s->r[6];
     int good=fs && fd>=3 && fd<3+CELL_FS_FDS && fs->fd[fd-3].asset;
     if(s->r[11]==804) {
@@ -100,6 +115,7 @@ uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
         return 0;
     }
     if(s->r[11]==818)return good ? seek_file(s,fs,(size_t)(fd-3)) : E_BADFD;
+    if(s->r[11]==809)return good ? stat_file(s,&fs->assets[fs->fd[fd-3].asset-1],buf) : E_BADFD;
     if(!count_out || !ppu_writable(s,count_out,8))return E_FAULT;
     if(!good || !buf || buf>UINT32_MAX) {
         (void)ppu_write(s,count_out,8,0);

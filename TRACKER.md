@@ -877,3 +877,13 @@ An original compiled PSL1GHT guest seeks to an indexed word in two
 different mounted assets; the Cell tests also check negative and overflowing
 seeks, closed handles and a result crossing a mapped boundary. No host
 filesystem access is added.
+
+62. **Local: query standard file metadata without changing the read cursor.**
+The public `sysFsFstat` import binds to LV2 call 809 and returns a
+packed 52-byte big-endian record describing one immutable mounted asset.
+The original compiled PSL1GHT fixture checks the length against seek-to-end
+and reads a word from the same cursor after fstat. The Cell tests also check
+exact field offsets and surrounding bytes, closed handles, atomic failure
+for read-only or short result buffers, and preserved reservations on denial.
+The size comes from the mounted buffer; other fields are synthetic and no
+host metadata is read.

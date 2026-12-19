@@ -16,5 +16,5 @@ int main(void) {
     check(a,7,UINT64_MAX);
     check(a,3,UINT64_MAX);
     check(NULL,0,UINT64_C(0xffffffff80010006));
-    puts("Imported open/read/seek/close: indexed asset values, short read, missing asset and cursor cleanup verified.");
+    puts("Imported file APIs: fstat agrees with the end offset and preserves the indexed read position; short read and cleanup verified.");
 }

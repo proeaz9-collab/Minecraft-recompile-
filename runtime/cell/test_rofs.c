@@ -25,7 +25,7 @@ int main(void) {
     assert(!cell_fs_mount(&fs,path,asset,4));
     assert(ppu_map(&p,0x2000,256,PPU_R|PPU_W,(const uint8_t*)path,sizeof path)==0);
     assert(ppu_map(&p,0x8000,65536,PPU_R|PPU_W,NULL,0)==0);
-    assert(ppu_map(&p,0x20000,8,PPU_R,NULL,0)==0);
+    assert(ppu_map(&p,0x20000,64,PPU_R,NULL,0)==0);
     const uint32_t slot=0x2040,nr=0x2048,buf=0x8000;
     const uint32_t no=0x80010006,ro=0x80010026,bad=0x8001002a,fault=0x8001000d,arg=0x80010002;
     assert(invoke(&p,&fs,801,0x2000,2,slot,0)==ro);
@@ -38,6 +38,24 @@ int main(void) {
     assert(one!=two);
     assert(invoke(&p,&fs,802,one,buf,2,nr)==0);
     assert(load(&p,nr,8)==2 && load(&p,buf,2)==0x5a5b);
+    const uint32_t st=0x2064;
+    uint8_t sentinel[60];
+    memset(sentinel,0xa5,sizeof sentinel);
+    assert(ppu_store_bytes(&p,st-4,sentinel,sizeof sentinel)==PPU_OK);
+    assert(invoke(&p,&fs,809,one,st,0,0)==0);
+    assert(load(&p,st-4,4)==0xa5a5a5a5u && load(&p,st+52,4)==0xa5a5a5a5u);
+    assert(load(&p,st,4)==0100444 && load(&p,st+4,8)==0);
+    for(unsigned at=12;at<36;at+=8)assert(load(&p,st+at,8)==0);
+    assert(load(&p,st+36,8)==sizeof asset && load(&p,st+44,8)==4096);
+    assert(invoke(&p,&fs,818,one,0,1,nr)==0 && load(&p,nr,8)==2);
+    assert(invoke(&p,&fs,809,one,0,0,0)==fault);
+    assert(invoke(&p,&fs,809,one,0x20000,0,0)==fault && load(&p,0x20000,8)==0);
+    assert(ppu_store_bytes(&p,0x20d0,sentinel,48)==PPU_OK);
+    assert(ppu_load_reserve(&p,0x20d0,4,&p.r[31])==PPU_OK && p.reservation_width==4);
+    assert(invoke(&p,&fs,809,one,0x20d0,0,0)==fault);
+    assert(p.reservation_width==4);
+    for(unsigned at=0x20d0;at<0x2100;at+=8)assert(load(&p,at,8)==UINT64_C(0xa5a5a5a5a5a5a5a5));
+    assert(invoke(&p,&fs,818,one,0,1,nr)==0 && load(&p,nr,8)==2);
     assert(invoke(&p,&fs,802,one,0x20000,8,nr)==fault && load(&p,nr,8)==0);
     assert(invoke(&p,&fs,802,one,buf,8,0x20000)==fault);
     /* Valid first two bytes, invalid rest: no partial write or offset advance. */
@@ -67,6 +85,9 @@ int main(void) {
     assert(invoke(&p,&fs,818,two,0,0,nr)==0 && load(&p,nr,8)==0);
     assert(invoke(&p,&fs,802,two,buf,1,nr)==0 && load(&p,nr,8)==1 && load(&p,buf,1)==0x5a);
     assert(invoke(&p,&fs,804,two,0,0,0)==0 && invoke(&p,&fs,804,two,0,0,0)==bad);
+    assert(ppu_store_bytes(&p,st,sentinel,52)==PPU_OK);
+    assert(invoke(&p,&fs,809,two,st,0,0)==bad);
+    for(unsigned at=0;at<52;at+=4)assert(load(&p,st+at,4)==0xa5a5a5a5u);
     assert(invoke(&p,&fs,818,two,0,1,nr)==bad && load(&p,nr,8)==1);
     assert(invoke(&p,&fs,802,two,buf,1,nr)==bad && load(&p,nr,8)==0);
     for(unsigned i=1;i<CELL_FS_FDS;i++)assert(invoke(&p,&fs,801,0x2000,0,slot,0)==0);
@@ -76,5 +97,5 @@ int main(void) {
     const char escape[]="/app_home/../demo.dat";
     assert(ppu_store_bytes(&p,0x2000,escape,sizeof escape)==0);
     assert(invoke(&p,&fs,801,0x2000,0,slot,0)==no);
-    ppu_drop(&p);puts("read-only asset FS: independent descriptors, signed 64-bit seek, EOF, short reads, bounds and reset passed");
+    ppu_drop(&p);puts("read-only asset FS: independent descriptors, seek, packed fstat, bounds, short reads and reset passed");
 }
