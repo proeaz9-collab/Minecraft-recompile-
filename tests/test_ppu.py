@@ -75,4 +75,14 @@ class PpuTests(unittest.TestCase):
             elf.write_bytes(b'not ELF')
             failed=subprocess.run(sub,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             self.assertNotEqual(failed.returncode,0);self.assertEqual(c.read_bytes(),before)
+class CellIntegration(unittest.TestCase):
+    def test_guest_sc_reaches_lv2(self):
+        words=[d(14,11,0,147),0x44000002,BLR]
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); (t/'guest.c').write_text(generate(fixture(words)))
+            (t/'main.c').write_text('#include "ppu_lv2.h"\nint main(void){uint64_t r=0;return ppu_guest_run(3,&r,ppu_lv2_dispatch,0)!=0 || r!=79800000;}')
+            src=[t/'main.c',t/'guest.c',ROOT/'runtime/ppu.c',ROOT/'runtime/cell/ppu_lv2.c',ROOT/'runtime/cell/lv2.c']
+            subprocess.run([os.environ.get('CC','cc'),'-std=c11','-Wall','-Wextra','-Werror','-pedantic',
+                            '-I',str(ROOT/'runtime'),'-I',str(ROOT/'runtime/cell'),*map(str,src),'-o',str(t/'host')],check=True)
+            subprocess.run([str(t/'host')],check=True)
 if __name__=='__main__':unittest.main()

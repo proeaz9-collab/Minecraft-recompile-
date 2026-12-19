@@ -1,0 +1,158 @@
+#import <UIKit/UIKit.h>
+#import <MetalKit/MetalKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <GameController/GameController.h>
+#import <AVFoundation/AVFoundation.h>
+#include "HostSurface.h"
+#include "RSXClear.h"
+#include <math.h>
+#include "ppu.h"
+#include "ppu_lv2.h"
+
+/* This view accepts pointer events only in its displayed framebuffer area. */
+@interface TouchCanvas : MTKView
+@property(nonatomic,copy) void (^onTouch)(CGPoint point, BOOL began);
+@end
+@implementation TouchCanvas
+- (void)deliver:(NSSet<UITouch *> *)touches began:(BOOL)began {
+    if (!self.onTouch || self.bounds.size.width<=0 || self.bounds.size.height<=0) return;
+    CGPoint v=[[touches anyObject] locationInView:self];
+    self.onTouch(CGPointMake(v.x/self.bounds.size.width,v.y/self.bounds.size.height),began);
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)t withEvent:(UIEvent *)event { [self deliver:t began:YES]; }
+- (void)touchesMoved:(NSSet<UITouch *> *)t withEvent:(UIEvent *)event { [self deliver:t began:NO]; }
+@end
+
+@interface HomebrewScreen : UIViewController <MTKViewDelegate>
+@end
+@implementation HomebrewScreen {
+    TouchCanvas *_canvas; UILabel *_status, *_guide;
+    id<MTLCommandQueue> _queue;
+    AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
+    HBPointer _pointer; uint64_t _result;
+    CFTimeInterval _last;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor=[UIColor colorWithRed:.035 green:.045 blue:.07 alpha:1];
+    _status=[UILabel new]; _guide=[UILabel new];
+    for (UILabel *l in @[_status,_guide]) {
+        l.numberOfLines=0; l.textColor=UIColor.whiteColor; l.textAlignment=NSTextAlignmentCenter;
+        [self.view addSubview:l];
+    }
+    _status.font=[UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
+    _guide.font=[UIFont systemFontOfSize:14];
+    int rc=ppu_guest_run(10000,&_result,ppu_lv2_dispatch,NULL);
+    _status.text=rc==0 ? [NSString stringWithFormat:@"Homebrew AOT · guest result %llu",(unsigned long long)_result]
+                       : [NSString stringWithFormat:@"Homebrew AOT · guest stopped (%d)",rc];
+    _guide.text=@"Host diagnostics: drag on the image or move the left stick. Tap or press A for a test tone.";
+    id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
+    if (!dev) { _guide.text=@"Metal is unavailable on this device."; return; }
+    _queue=[dev newCommandQueue];
+    _canvas=[[TouchCanvas alloc] initWithFrame:CGRectZero device:dev];
+    _canvas.colorPixelFormat=MTLPixelFormatBGRA8Unorm;
+    _canvas.framebufferOnly=NO; /* blit into a drawable; no runtime shader compilation */
+    _canvas.autoResizeDrawable=NO; _canvas.drawableSize=CGSizeMake(HB_WIDTH,HB_HEIGHT);
+    _canvas.layer.magnificationFilter=kCAFilterNearest;
+    _canvas.preferredFramesPerSecond=30; _canvas.delegate=self;
+    [self.view addSubview:_canvas];
+    _pointer=(HBPointer){.5f,.5f,false};
+    __weak HomebrewScreen *weakSelf=self;
+    _canvas.onTouch=^(CGPoint pt,BOOL began){ [weakSelf touch:pt began:began]; };
+    NSNotificationCenter *n=NSNotificationCenter.defaultCenter;
+    [n addObserver:self selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
+    [n addObserver:self selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect safe=UIEdgeInsetsInsetRect(self.view.bounds,self.view.safeAreaInsets);
+    CGFloat w=MAX(0,safe.size.width-24), h=MAX(0,safe.size.height-108);
+    CGFloat scale=MIN(w/HB_WIDTH,h/HB_HEIGHT);
+    CGSize sz=CGSizeMake(floor(scale*HB_WIDTH),floor(scale*HB_HEIGHT));
+    _status.frame=CGRectMake(CGRectGetMinX(safe)+8,CGRectGetMinY(safe)+2,safe.size.width-16,40);
+    _guide.frame=CGRectMake(CGRectGetMinX(safe)+8,CGRectGetMaxY(safe)-62,safe.size.width-16,60);
+    _canvas.frame=CGRectMake(floor(CGRectGetMidX(safe)-sz.width/2),floor(CGRectGetMinY(safe)+44+(h-sz.height)/2),sz.width,sz.height);
+}
+
+- (void)touch:(CGPoint)pt began:(BOOL)began {
+    hb_touch(&_pointer,(float)pt.x,(float)pt.y);
+    if (began) [self playTone];
+}
+- (void)suspend:(NSNotification *)unused {
+    _canvas.paused=YES; _last=0; [_player stop]; [_engine pause];
+}
+- (void)resume:(NSNotification *)unused { _canvas.paused=NO; _last=0; }
+- (void)playTone {
+    if (!_engine) {
+        _engine=[AVAudioEngine new]; _player=[AVAudioPlayerNode new];
+        AVAudioFormat *f=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:HB_TONE_RATE channels:1];
+        [_engine attachNode:_player];
+        [_engine connect:_player to:_engine.mainMixerNode format:f];
+        _beep=[[AVAudioPCMBuffer alloc] initWithPCMFormat:f frameCapacity:HB_TONE_SAMPLES];
+        _beep.frameLength=HB_TONE_SAMPLES;
+        if (!_beep.floatChannelData || !hb_tone(_beep.floatChannelData[0],_beep.frameCapacity)) return;
+    }
+    if (!_engine.isRunning) {
+        NSError *err=nil;
+        if (![[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryAmbient error:&err] ||
+            ![[AVAudioSession sharedInstance] setActive:YES error:&err] ||
+            ![_engine startAndReturnError:&err]) {
+            _guide.text=[@"Audio unavailable: " stringByAppendingString:err.localizedDescription ?: @"unknown error"];
+            return;
+        }
+    }
+    [_player stop]; [_player scheduleBuffer:_beep completionHandler:nil]; [_player play];
+}
+
+- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
+- (void)drawInMTKView:(MTKView *)view {
+    CFTimeInterval now=CACurrentMediaTime(); float dt=_last?(float)(now-_last):0; _last=now;
+    GCExtendedGamepad *pad=nil;
+    for (GCController *gc in GCController.controllers) if ((pad=gc.extendedGamepad)) break;
+    if (hb_pad(&_pointer,pad.leftThumbstick.xAxis.value,pad.leftThumbstick.yAxis.value,pad.buttonA.isPressed,dt))
+        [self playTone];
+    id<CAMetalDrawable> drawable=view.currentDrawable;
+    if (!drawable || !_queue || drawable.texture.width!=HB_WIDTH || drawable.texture.height!=HB_HEIGHT) return;
+    /* A staging buffer lives until the retained-reference command buffer completes. */
+    const NSUInteger length=HB_WIDTH*HB_HEIGHT*4;
+    id<MTLBuffer> stage=[view.device newBufferWithLength:length options:MTLResourceStorageModeShared];
+    if (!stage || !hb_frame(&_pointer,_result,stage.contents,stage.length)) return;
+    /* Synthetic guest-order pushbuffer: write packed ARGB, then clear all color
+     * channels. This fixed surface is the only RSX target currently modeled. */
+    uint8_t fifo[]={0x00,0x08,0x1d,0x90, 0xff,0x0d,(uint8_t)(20+(_result&31)),0x38, 0,0,0,0xf0};
+    uint32_t argb;
+    if (!hb_rsx_clear(fifo,sizeof(fifo),&argb)) return;
+    id<MTLCommandBuffer> cmd=[_queue commandBuffer];
+    MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture=drawable.texture;
+    rp.colorAttachments[0].loadAction=MTLLoadActionClear;
+    rp.colorAttachments[0].storeAction=MTLStoreActionStore;
+    rp.colorAttachments[0].clearColor=MTLClearColorMake(((argb>>16)&255)/255.,
+        ((argb>>8)&255)/255.,(argb&255)/255.,(argb>>24)/255.);
+    id<MTLRenderCommandEncoder> render=[cmd renderCommandEncoderWithDescriptor:rp]; [render endEncoding];
+    id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
+    NSUInteger x=(NSUInteger)(_pointer.x*(HB_WIDTH-1))/64*64;
+    NSUInteger y=(NSUInteger)(_pointer.y*(HB_HEIGHT-1))/16*16;
+    [blit copyFromBuffer:stage sourceOffset:(y*HB_WIDTH+x)*4 sourceBytesPerRow:HB_WIDTH*4
+     sourceBytesPerImage:0 sourceSize:MTLSizeMake(64,16,1) toTexture:drawable.texture destinationSlice:0
+        destinationLevel:0 destinationOrigin:MTLOriginMake(x,y,0)];
+    [blit endEncoding]; [cmd presentDrawable:drawable]; [cmd commit];
+}
+@end
+
+@interface AppDelegate : UIResponder <UIApplicationDelegate>
+@property(nonatomic,strong) UIWindow *window;
+@end
+@implementation AppDelegate
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.rootViewController=[HomebrewScreen new];
+    [self.window makeKeyAndVisible];
+    return YES;
+}
+@end
+int main(int argc,char *argv[]) {
+    @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(AppDelegate.class)); }
+}
