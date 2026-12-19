@@ -579,3 +579,23 @@ between hosts; default-host rejection, 45 unit tests and existing host and
 SPU runtime tests passed. The optional iOS source-preparation path builds
 the exact same fixtures without Apple tooling. Actual Apple build,
 Simulator/device run and Minecraft remain unverified.
+
+42. **Local public SPU group metadata lifecycle.**
+Handle the published PSL1GHT syscall numbers 169/170/171/179/180
+(initialize, create/destroy, set/get priority). This bounded process
+profile reserves up to four normal group records, with at most six SPUs
+per group and no raw SPUs. It validates the compact normal-group attributes,
+optional bounded names and exact writable output, and never overwrites a
+caller result or consumes a group slot when validation fails. Handles do
+not alias destroyed records within a session; a second PPU session does
+not see the other one's groups. Priority changes have no scheduling effect
+because only metadata is implemented. [Public header](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/include/sys/spu.h#L724-L856).
+
+Examples/test_spu_groups.sh compiles an original freestanding C program
+using real SC instructions, the upstream PSL1GHT startup and OPD32 linker
+layout. It verifies initialization, named/unnamed groups, priority,
+invalid paths, capacity, stale handle rejection, and clean new sessions,
+returning 42. The same ELF passes on x86-64 Linux and AArch64 Linux under
+QEMU. The prior private PPU–SPU data fixture, host/SPU runtime tests and
+45 module tests still pass. Thread creation, image import, group start/join,
+SPURS, Apple execution and Minecraft remain outside this checkpoint.

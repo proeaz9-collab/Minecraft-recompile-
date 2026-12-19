@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+sdk="${HB_PSL1GHT_CACHE:?provide the verified upstream PSL1GHT fixture cache}"
+sdk="$(cd "$sdk" && pwd)"
+python3 -B tools/fetch_psl1ght_fixture.py "$sdk"
+d="$(mktemp -d)";trap 'rm -rf "$d"' EXIT
+as="${PPC_AS:-powerpc64-linux-gnu-as}";ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -Dguest_entry=_initialize -S examples/spu_groups_homebrew.c -o "$d/group.s"
+grep -Eq '[[:space:]]sc([[:space:]]|$)' "$d/group.s"
+"$as" -a64 "$d/group.s" -o "$d/group.o"
+for file in crt0 lv2-sprx;do
+    cpp -P -x assembler-with-cpp -D__ASSEMBLY__ -I"$sdk" "$sdk/ppu/crt/$file.S" "$d/$file.s"
+    "$as" -a64 -mcell -mregnames "$d/$file.s" -o "$d/$file.o"
+done
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" "$d/"{crt0,lv2-sprx,group}.o -o "$d/group.elf"
+"${CC:-cc}" -O2 "$sdk/tools/sprxlinker/linker.c" -l:libelf.so.1 -o "$d/postlink"
+"$d/postlink" "$d/group.elf"
+sha256sum "$d/group.elf" > "$d/check"
+python3 -B tools/ppu_aot.py "$d/group.elf" --entry-format opd32 -o "$d/group.c"
+"${HB_GROUP_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell \
+    "$d/group.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs}.c examples/spu_groups_probe.c -o "$d/group"
+if [[ -n "${HB_GROUP_TEST_RUNNER:-}" ]];then "$HB_GROUP_TEST_RUNNER" "$d/group";else "$d/group";fi
+sha256sum -c "$d/check"
+if [[ -n "${HB_GROUP_OUTPUT:-}" ]];then cp "$d/group.elf" "$HB_GROUP_OUTPUT";fi
