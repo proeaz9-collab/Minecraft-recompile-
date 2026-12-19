@@ -75,7 +75,7 @@ def scene_asset(corrupt=False):
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False,fifo=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False,opd32=False):
     vertices=mesh()
     packet=scene_asset(corrupt)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
@@ -144,6 +144,14 @@ def program(corrupt=False,streaming=False,external=False,fifo=False):
         body += [d(14,3,8,0),li(11,349),sc,d(11,0,3,0),0x4c820020,
                  li(3,len(vertices)//3),0x4e800020]
     assert len(vertices)<=240
+    if opd32:
+        # Keep the original data layout and place an explicit compact entry
+        # descriptor at the end of this test guest's own initialized data.
+        data+=bytes((-len(data))%4)
+        descriptor=0x20000+len(data)
+        raw=bytearray(fixture(body,data+struct.pack(">II",0x10000,0x20000)))
+        struct.pack_into(">Q",raw,24,descriptor)
+        return bytes(raw)
     return fixture(body,data)
 
 if __name__=="__main__":
@@ -153,5 +161,6 @@ if __name__=="__main__":
     p.add_argument("--streaming",action="store_true")
     p.add_argument("--asset",type=Path,help="emit separate bundled stock-FS mesh, never a fallback inside ELF")
     p.add_argument("--fifo",action="store_true",help="emit standard RSX immediate triangle method words")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo))
+    p.add_argument("--opd32",action="store_true",help="use a compact PPU-style entry descriptor")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo,args.opd32))
     if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))

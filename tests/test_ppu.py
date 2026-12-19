@@ -195,6 +195,22 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(self.run_guest(fixture(initial+stale)),(0,42))
         unaligned=[d(14,4,4,1),xo(3,0,4,150,1),BLR]
         self.assertEqual(self.run_guest(fixture(initial+unaligned))[0],3)
+    def test_compact_descriptor_bounds_and_abi_isolation(self):
+        data=struct.pack('>II',0x10000,0x20000)
+        raw=bytearray(fixture([BLR],data))
+        struct.pack_into('>Q',raw,24,0x20000)
+        self.assertIn('s->r[2]=UINT64_C(0x20000)',generate(raw,entry_format='opd32'))
+        with self.assertRaises(InputError):generate(raw) # no implicit format guess
+        with self.assertRaisesRegex(InputError,'descriptor address'):
+            generate(raw,entry_format='opd32',opd_roots=[0x20001])
+        with self.assertRaises(InputError):generate(raw,entry_format='opd32',opd_roots=[0x20004])
+        with self.assertRaises(InputError):generate(raw,entry_format='opd32',opd_roots=[0]*257)
+        for target in (0x10002,0x20000,0x10004):
+            bad=bytearray(raw);struct.pack_into('>I',bad,0x200,target)
+            with self.assertRaises(InputError):generate(bad,entry_format='opd32')
+        struct.pack_into('>I',raw,48,2)
+        with self.assertRaisesRegex(InputError,'ELFv2'):generate(raw,entry_format='opd32')
+
     def test_real_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             elf=Path(tmp)/'demo.elf'; c=Path(tmp)/'demo.c'

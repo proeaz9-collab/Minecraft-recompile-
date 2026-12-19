@@ -14,11 +14,20 @@ if [[ -n "${HB_BUILD_INFO:-}" ]]; then
     install -m 644 "$HB_BUILD_INFO" "$app/build-info.json"
 fi
 elf="${HB_ELF:-$tmp/demo.elf}"
+entry_format="${HB_ENTRY_FORMAT:-auto}"
 if [[ -z "${HB_ELF:-}" ]]; then
-  if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then python3 -B ios/make_scene_demo.py "$elf" --fifo --streaming --asset "$app/cell-valley.mesh"
+  if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
+    python3 -B ios/make_scene_demo.py "$elf" --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
+    entry_format=opd32
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
-python3 tools/ppu_aot.py "$elf" -o "$tmp/guest.c"
+translate_options=(--entry-format "$entry_format")
+# Space-separated known numeric descriptor addresses; no command evaluation.
+if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
+    read -r -a roots <<< "$HB_OPD32_ROOTS"
+    for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
+fi
+python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
 case "${HB_TARGET:-device}" in
     device) platform=iphoneos; target=arm64-apple-ios15.0 ;;
     simulator) platform=iphonesimulator; target=arm64-apple-ios15.0-simulator ;;

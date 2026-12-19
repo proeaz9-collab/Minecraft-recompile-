@@ -4,7 +4,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 | Area | Implemented in this checkpoint | Open work |
 |---|---|---|
-| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor or ELFv2 global entry; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), multithreaded memory ordering, full FPU/VMX, complete ABI, PRX/TLS and imports |
+| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor, ELFv2 global entry or explicit compact OPD32 descriptor; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), multithreaded memory ordering, full FPU/VMX, complete ABI, PRX/TLS and imports |
 | Scalar PPU floating point | Binary64 arithmetic, unordered compare and CR fields, sign/bit moves, binary32 and 64-bit guest memory, limited conversion, including 32-bit truncation via stfiwx | FPSCR, guest rounding/traps/record forms, scalar single-precision arithmetic, SIMD and PS3 exception fidelity |
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
@@ -18,7 +18,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 29 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 30 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -66,3 +66,27 @@ exact Actions revision for simulator/IPA status. [Allocator milestone CI](https:
 passed all five jobs. Later revisions require their own evidence. Next substantial
 graphics gaps are vertex arrays/indexed drawing, normal RSX command-buffer
 transport and programmable transforms. No retail executable or assets were used.
+
+18. Original assembled compact-descriptor ELF: implicit code-vs-data guessing
+is not used. Explicitly loading a descriptor in RX memory and a separate
+indirect descriptor with its own TOC yields 42 in both native AOT and an
+independent QEMU PowerPC64 run. Omitting the indirect root yields BAD_PC;
+truncation, misalignment, non-code targets and incompatible ELFv2 entry
+semantics are rejected. The streaming iOS scene now uses an original compact
+entry too. [Persistent-session CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50481078150)
+passed all five jobs; its same-process heap counter advanced between two
+independently verified simulator screenshots.
+
+**Generic work still needed:** module imports/PRX relocation, real process and
+thread services, more PPU/SPU instructions and coupling, full GCM/MMIO
+transport, vertex arrays/textures/shaders, and actual hardware tests. **Separate
+title-test prerequisite:** no authorized ordinary readable Minecraft source or
+ELF and matching usable data were provided; no title boot, menu or frame has
+been shown. Homebrew tests and images establish only their named profiles.
+
+[Bundled asset CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50481325477)
+and [immediate FIFO CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50481543088)
+also passed all five jobs. On the FIFO revision, the downloaded simulator
+artifact matched 12,274 geometry samples per frame at two camera positions;
+the persistent guest counter went from 2 to 334 in one simulator process.
+These captures show only Cell Valley, never Minecraft or physical hardware.

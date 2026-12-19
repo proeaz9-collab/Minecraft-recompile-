@@ -60,6 +60,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang binutils-powerpc64-linux-gnu qemu-user
       - name: Translate and run compiler-generated PowerPC64 ELFv1 and ELFv2
         run: bash examples/test_compiled_guest.sh
+      - name: Compare independent compact-descriptor guest with PowerPC CPU reference
+        run: bash examples/test_opd32.sh
       - name: Compare translated scalar floating-point C guest against the PowerPC64 CPU
         run: bash examples/test_fpu_guest.sh
       - name: Compare translated 32- and 64-bit atomics against the PowerPC64 CPU

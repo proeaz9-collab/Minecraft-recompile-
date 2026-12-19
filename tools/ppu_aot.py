@@ -23,7 +23,15 @@ class Segment:
     flags: int
     data: bytes
 
-def read_elf(raw):
+def compact_opd(fetch,address):
+    if address<0 or address>0xfffffff8 or address%4:
+        raise InputError('compact OPD32 descriptor address is invalid')
+    target,toc=struct.unpack('>II',fetch(address,8,4))
+    if target%4:raise InputError('misaligned OPD32 function address')
+    fetch(target,4,1)  # Only target code, not descriptor location, must be executable.
+    return target,toc
+
+def read_elf(raw,entry_format='auto'):
     if len(raw)>MAX_INPUT: raise InputError('input exceeds 8 MiB homebrew limit')
     if raw[:7] != b'\x7fELF\x02\x02\x01' or len(raw)<64:
         raise InputError('expected a readable big-endian ELF64, not a game container')
@@ -62,7 +70,14 @@ def read_elf(raw):
         if addr%4:raise InputError('misaligned entry')
         fetch(addr,4,1)
         return addr,toc,env
-    entry,toc,env=resolve(entry)
+    if entry_format=='opd32':
+        if abi==2:raise InputError('OPD32 entry conflicts with ELFv2 global-entry ABI')
+        descriptor=entry
+        entry,toc=compact_opd(fetch,descriptor)
+        env=descriptor # r11 retains the process entry descriptor address
+    elif entry_format=='auto':
+        entry,toc,env=resolve(entry)
+    else:raise InputError('unknown entry format')
     return seg,entry,toc,env,fetch,abi,resolve
 
 def symbol_roots(raw,names,resolve):
@@ -339,10 +354,12 @@ ADD_FLAGS = """static inline uint64_t add_flags(PpuState *s,uint64_t a,uint64_t 
  return result;
 }"""
 
-def generate(raw, extra_entries=(), symbols=()):
-    seg,entry,toc,env,fetch,abi,resolve=read_elf(raw)
+def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=()):
+    seg,entry,toc,env,fetch,abi,resolve=read_elf(raw,entry_format)
+    if len(opd_roots)>256:raise InputError('too many explicit OPD32 roots')
+    decoded=[compact_opd(fetch,addr)[0] for addr in opd_roots]
     if any(pc%4 for pc in extra_entries):raise InputError('misaligned extra code entry')
-    pending=deque([entry,*extra_entries,*symbol_roots(raw,symbols,resolve)]); compiled={}
+    pending=deque([entry,*extra_entries,*decoded,*symbol_roots(raw,symbols,resolve)]); compiled={}
     while pending:
         pc=pending.popleft()
         if pc in compiled:continue
@@ -396,10 +413,14 @@ def main():
                     help='add a known indirect branch target at translation time; repeatable')
     ap.add_argument('--code-symbol', action='append', default=[],
                     help='add an indirect-call target by ELF function symbol; repeatable')
+    ap.add_argument('--entry-format',choices=['auto','opd32'],default='auto',
+                    help='explicitly interpret e_entry as a big-endian {u32 PC,u32 TOC} descriptor')
+    ap.add_argument('--opd32-root',action='append',default=[],type=lambda s:int(s,0),
+                    help='compile the code target of an additional known compact descriptor (repeatable)')
     args=ap.parse_args()
     try:
         with args.elf.open('rb') as f:raw=f.read(MAX_INPUT+1)
-        code=generate(raw,args.code_entry,args.code_symbol)
+        code=generate(raw,args.code_entry,args.code_symbol,args.entry_format,args.opd32_root)
         args.output.write_text(code,encoding='utf-8')
     except (OSError,InputError) as exc:ap.exit(2,f'ppu-aot: {exc}\n')
 if __name__=='__main__':main()

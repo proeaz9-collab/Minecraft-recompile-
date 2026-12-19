@@ -111,3 +111,24 @@ colored terrain triangles; Metal renders them with a precompiled shader.
 The portable scene tests and real Simulator screenshot checks are described
 in [the iOS notes](ios/README.md#cell-valley-real-guest-produced-metal-geometry).
 This is not a retail game frame.
+
+### Explicit compact PPU function descriptors
+
+For an **ordinary readable, static** PPU ELF whose entry is a pair of
+big-endian 32-bit fields (code address, TOC), pass
+`--entry-format opd32`. Supply an additional *known* descriptor address using
+`--opd32-root ADDRESS` to make its function reachable during translation;
+the guest performs its own indirect call and TOC switch. No descriptor
+scanning, symbol guessing, dynamic linking or container processing is done.
+The default direct/ELFv1/ELFv2 behavior is unchanged. The compact format is
+declared in [PSL1GHT's PPU types](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/ppu-types.h).
+
+`bash examples/test_opd32.sh` assembles a source guest, links the entry
+descriptor into RX memory and a second one into read-only data, compiles the
+translation and compares the result with an independent PowerPC64 QEMU
+execution. GNU PowerPC64 binutils and qemu-ppc64 are required.
+To package a custom static readable ELF on macOS with Xcode, use:
+`HB_ELF=your.elf HB_ENTRY_FORMAT=opd32 HB_OPD32_ROOTS="0x20000" bash ios/build-ipa.sh`.
+The addresses in that variable must be known descriptors for **your** input;
+omit it when there are none. This loads an entry ABI, not a complete PS3
+process environment.
