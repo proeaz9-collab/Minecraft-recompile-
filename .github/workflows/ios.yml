@@ -1,0 +1,47 @@
+name: Homebrew AOT – unsigned iOS IPA
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test PPU AOT, ELF input checks and Cell subsystems
+        run: |
+          python3 -B -m unittest discover -s tests -v
+          sh runtime/cell/test.sh
+      - name: Test portable input, graphics methods, framebuffer and audio
+        run: bash ios/test-host.sh
+      - name: Execute the translated synthetic guest on the build host
+        shell: bash
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/native-guest"
+          mkdir -p "$d"
+          python3 examples/make_demo.py "$d/demo.elf"
+          python3 tools/ppu_aot.py "$d/demo.elf" -o "$d/guest.c"
+          cat > "$d/check.c" <<'C'
+          #include <stdint.h>
+          #include "ppu.h"
+          int main(void) {
+            uint64_t result=0;
+            return ppu_demo_run(10000,&result)!=0 || result!=42;
+          }
+          C
+          cc -std=c11 -I runtime runtime/ppu.c "$d/guest.c" "$d/check.c" -o "$d/check"
+          "$d/check"
+      - name: Compile device ARM64 executable and package unsigned app
+        run: bash ios/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomebrewAOT-iOS-arm64-unsigned
+          path: build/ios/HomebrewAOT-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
