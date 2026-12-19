@@ -6,7 +6,10 @@ enum {
     MFC_RD_TAG_MASK = 12, MFC_LSA = 16, MFC_EAH, MFC_EAL, MFC_SIZE, MFC_TAG_ID,
     MFC_CMD, MFC_WR_TAG_MASK, MFC_WR_TAG_UPDATE, MFC_RD_TAG_STAT
 };
-enum { MFC_PUT = 0x20, MFC_GET = 0x40, MFC_MAX_SIZE = 16 * 1024 };
+enum {
+    MFC_PUT = 0x20, MFC_PUTB, MFC_PUTF, MFC_GET = 0x40, MFC_GETB, MFC_GETF,
+    MFC_BARRIER = 0xc0, MFC_EIEIO = 0xc8, MFC_SYNC = 0xcc, MFC_MAX_SIZE = 16 * 1024
+};
 
 
 static uint32_t read_be(const uint8_t *p) {
@@ -58,10 +61,18 @@ static void insertion_control(uint32_t dst[4], uint32_t address, unsigned width)
         dst[k] = word;
     }
 }
-static SpuResult mfc_transfer(Spu *s, uint32_t cmd) {
+static SpuResult mfc_execute(Spu *s, uint32_t cmd) {
     SpuMfc *m = &s->mfc;
-    const bool put = cmd == MFC_PUT;
-    if (!put && cmd != MFC_GET) return SPU_UNSUPPORTED_DMA;
+    bool put;
+    switch (cmd) {
+        case MFC_PUT: case MFC_PUTB: case MFC_PUTF: put = true; break;
+        case MFC_GET: case MFC_GETB: case MFC_GETF: put = false; break;
+        case MFC_BARRIER: case MFC_EIEIO: case MFC_SYNC:
+            /* The cooperative queue is already drained. These are ordering
+             * commands, not memory transfers or tag-status requests. */
+            return m->tag < 32 ? SPU_CONTINUE : SPU_BAD_DMA;
+        default: return SPU_UNSUPPORTED_DMA;
+    }
     const uint32_t len = m->size;
     /* Empty DMA is intentionally outside this profile. */
     if (!len || len > MFC_MAX_SIZE || m->tag >= 32 ||
@@ -96,7 +107,7 @@ static SpuResult mfc_write(Spu *s, unsigned ch, uint32_t v) {
         case MFC_EAL: m->eal = v; break;
         case MFC_SIZE: m->size = v; break;
         case MFC_TAG_ID: m->tag = v; break;
-        case MFC_CMD: return mfc_transfer(s, v);
+        case MFC_CMD: return mfc_execute(s, v);
         case MFC_WR_TAG_MASK:
             m->mask = v;
             if (m->wait_any && v) mfc_report(m);

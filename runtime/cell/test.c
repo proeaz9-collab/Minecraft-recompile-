@@ -286,6 +286,46 @@ static void test_dma_round_trip(void) {
     spu_attach_ppu(&s,NULL);
     assert(dma(0x40,a,0x1000,64,0)==SPU_BAD_DMA);
 }
+static void test_dma_ordered_commands(void) {
+    static const unsigned get_cmd[]={0x41,0x42}, put_cmd[]={0x22,0x21},
+        ordering[]={0xc0,0xc8,0xcc};
+    const uint32_t mask=0x80000002u;
+    uint8_t data[32];
+    for (unsigned i=0;i<32;i++) data[i]=(uint8_t)(3+5*i);
+    PpuState ppu={0};
+    assert(ppu_map(&ppu,0x1000,32,PPU_R,data,32)==PPU_OK);
+    assert(ppu_map(&ppu,0x2000,32,PPU_R|PPU_W,NULL,0)==PPU_OK);
+    spu_reset(&s);
+    spu_attach_ppu(&s,&ppu);
+    assert(write_ch(22,mask)==SPU_CONTINUE && write_ch(23,2)==SPU_CONTINUE);
+    for (unsigned i=0;i<2;i++) {
+        const uint64_t from=0x1000+16*i, into=0x2000+16*i;
+        uint8_t expected[16];
+        memcpy(expected,data+16*i,sizeof expected);
+        assert(dma(get_cmd[i],0x400,from,16,1)==SPU_CONTINUE);
+        assert(!memcmp(s.ls+0x400,expected,sizeof expected));
+        s.ls[0x407]^=0x7c; expected[7]^=0x7c;
+        uint64_t reserve=0;
+        assert(ppu_load_reserve(&ppu,(uint32_t)into,4,&reserve)==PPU_OK);
+        for (unsigned j=0;j<sizeof ordering/sizeof *ordering;j++) {
+            assert(dma(ordering[j],UINT32_MAX,UINT64_MAX,UINT32_MAX,31)==SPU_CONTINUE);
+            assert(ppu.reservation_width==4);
+            assert(dma(ordering[j],0,0,0,32)==SPU_BAD_DMA && s.pc==0x100);
+            assert(s.mfc.tag_ready && s.mfc.tag_status==mask);
+        }
+        assert(dma(put_cmd[i],0x400,into,16,1)==SPU_CONTINUE);
+        assert(ppu.reservation_width==0);
+        assert(!memcmp(ppu.regions[1].bytes+16*i,expected,sizeof expected));
+        assert(dma(get_cmd[i],0x400,from+1,16,1)==SPU_BAD_DMA);
+        assert(dma(put_cmd[i],0x400,from,16,1)==SPU_BAD_DMA);
+        assert(!memcmp(ppu.regions[0].bytes,data,sizeof data));
+    }
+    assert(dma(0x43,0x400,0x1000,16,1)==SPU_UNSUPPORTED_DMA && s.pc==0x100);
+    assert(dma(0x10041,0x400,0x1000,16,1)==SPU_UNSUPPORTED_DMA && s.pc==0x100);
+    assert(channel_op(0xd,24,0)==SPU_CONTINUE && s.reg[1][0]==mask);
+    assert(channel_op(0xd,24,0)==SPU_WAIT_TAG);
+    ppu_drop(&ppu);
+}
 static void test_dma_invalidates_ppu_reservation(void) {
     PpuState ppu={0};
     uint64_t value;
@@ -434,8 +474,8 @@ int main(void) {
     test_shuffle_bytes();
     test_insertion_controls();
     test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
-    test_dma_round_trip();
+    test_dma_round_trip(); test_dma_ordered_commands();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
-    puts("cell: 17 SPU/MFC/LV2/CellPad test groups passed");
+    puts("cell: 18 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

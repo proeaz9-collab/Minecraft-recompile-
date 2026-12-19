@@ -30,5 +30,5 @@ int main(int argc,char **argv){
         for(unsigned i=0;i<PPU_SPU_IMAGES_MAX;i++)assert(!ppu.cpu.spu_groups.images[i].elf);
         ppu_session_close(&ppu);
     }
-    puts("Original LV2 DMA: ordered PUT, read-only GET, scalar SPU insertion, exact bytes/exit words, reservation effects and rollback.");
+    puts("Original LV2 DMA: barrier GET, fenced PUT, ordering commands, tag snapshot, scalar insertion and rollback.");
 }

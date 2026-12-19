@@ -770,3 +770,14 @@ exit result and the second thread's result. A late SPU fault after staging
 the inserted bytes must leave guest memory and its reservation unchanged.
 Run `HB_GROUP_CASE=dma bash examples/test_spu_groups.sh` with the pinned
 SDK cache. This change does not verify iOS or retail game execution.
+
+53. **Local: ordinary SPU DMA ordering commands in the cooperative queue.**
+Plain transfers and GETB/GETF/PUTB/PUTF use the same checked memory path.
+Barrier, mfceieio and mfcsync are accepted with a valid tag, without data
+access, early staging publication or a tag-status reply. The queue is
+synchronous, not a proxy/SPU concurrency model. The compiled PPU test
+runs barrier GET, fenced PUT, all three ordering commands and verifies
+the resulting tag snapshot. Its fault case still unwinds the entire
+group. The Cell suite covers the remaining GET/PUT variants, rejected
+addresses and tags, and snapshots unaffected by ordering commands.
+See [IBM's MFC commands guide](https://arcm.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/accessibility/sdkpt/cbet_3mfccomms.html).
