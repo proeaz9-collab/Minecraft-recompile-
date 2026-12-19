@@ -205,6 +205,41 @@ class PpuTests(unittest.TestCase):
             failed=subprocess.run(sub,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             self.assertNotEqual(failed.returncode,0);self.assertEqual(c.read_bytes(),before)
 class CellIntegration(unittest.TestCase):
+    def test_resumable_budget_yield_and_terminal_states(self):
+        # Store to guest stack, yield once via sc, then finish by reloading.
+        words=[d(14,4,0,5),d(36,4,1,0),0x44000002,d(32,4,1,0),xo(3,3,4,266),BLR]
+        host=r"""
+#include "ppu.h"
+#include <assert.h>
+static int calls;
+static int emit(PpuState *s,void *ctx) { (void)ctx; calls++; s->r[3]=37; return PPU_YIELD; }
+static int fail(PpuState *s,void *ctx) { (void)s; (void)ctx; calls++; return PPU_SYSCALL; }
+int main(void) {
+    PpuSession a={0},b={0}; uint64_t r=99;
+    assert(ppu_session_step(&a,1,&r,emit,0)==PPU_STATE && r==99);
+    assert(ppu_session_open(&a)==PPU_OK && ppu_session_open(&a)==PPU_STATE);
+    assert(ppu_session_open(&b)==PPU_OK);
+    assert(ppu_session_step(&a,0,&r,emit,0)==PPU_BUDGET && calls==0);
+    assert(ppu_session_step(&a,2,&r,emit,0)==PPU_BUDGET && calls==0);
+    assert(ppu_session_step(&a,1,&r,emit,0)==PPU_YIELD && calls==1 && r==37);
+    assert(ppu_session_step(&a,0,&r,emit,0)==PPU_BUDGET && calls==1);
+    assert(ppu_session_step(&b,3,&r,fail,0)==PPU_SYSCALL && calls==2);
+    assert(ppu_session_step(&b,100,&r,emit,0)==PPU_SYSCALL && calls==2);
+    assert(ppu_session_step(&a,2,&r,emit,0)==PPU_BUDGET && r==42 && calls==2);
+    assert(ppu_session_step(&a,1,&r,emit,0)==PPU_OK && r==42);
+    assert(ppu_session_step(&a,0,&r,fail,0)==PPU_OK && r==42 && calls==2);
+    ppu_session_close(&a); ppu_session_close(&a); ppu_session_close(&b);
+    assert(ppu_session_open(&a)==PPU_OK);
+    assert(ppu_session_step(&a,6,&r,emit,0)==PPU_YIELD && calls==3);
+    ppu_session_close(&a); return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); (t/'g.c').write_text(generate(fixture(words))); (t/'h.c').write_text(host)
+            subprocess.run([*CC,'-std=c11','-Wall','-Wextra','-Werror','-pedantic','-I',str(ROOT/'runtime'),
+                            str(ROOT/'runtime/ppu.c'),str(t/'g.c'),str(t/'h.c'),'-o',str(t/'probe')],check=True)
+            subprocess.run([*HOST_RUNNER,str(t/'probe')],check=True)
+
     def test_guest_sc_reaches_lv2(self):
         words=[d(14,11,0,147),0x44000002,BLR]
         with tempfile.TemporaryDirectory() as tmp:

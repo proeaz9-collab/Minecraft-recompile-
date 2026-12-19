@@ -3,10 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
-for mode in normal corrupt; do
+for mode in normal corrupt streaming; do
     guest_flags=()
     native_flags=()
     if [[ "$mode" == corrupt ]]; then guest_flags=(--corrupt); native_flags=(-DEXPECT_SCENE_FAULT); fi
+    if [[ "$mode" == streaming ]]; then guest_flags=(--streaming); native_flags=(-DEXPECT_STREAM); fi
     python3 -B ios/make_scene_demo.py "$d/scene.elf" ${guest_flags[@]+"${guest_flags[@]}"}
     python3 -B tools/ppu_aot.py "$d/scene.elf" -o "$d/scene.c"
     "${CC:-cc}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell -I ios \

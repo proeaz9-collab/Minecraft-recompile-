@@ -304,7 +304,10 @@ def translate(pc,w):
         ctrtest='1' if bo&4 else ('s->ctr==0' if bo&2 else 's->ctr!=0')
         crtest='1' if bo&16 else f'((s->cr>>{31-bi})&1u)=={int(bool(bo&8))}'
         return f'{pre}{dec}{link}s->pc=(({ctrtest})&&({crtest}))?{target}:{u64(fall)};',edges+[fall]
-    if w==0x44000002:return straight('if(!syscall||syscall(s,context)!=0)return PPU_SYSCALL;')
+    if w==0x44000002:
+        return (f'int sr=syscall?syscall(s,context):PPU_SYSCALL;'
+                f'if(sr!=PPU_OK && sr!=PPU_YIELD)return PPU_SYSCALL; '
+                f'{nxt} if(sr==PPU_YIELD)return PPU_YIELD;'),[fall]
     fail('unsupported instruction')
 
 PROLOGUE = """/* Generated from a readable homebrew ELF. Do not edit. */
@@ -356,16 +359,26 @@ def generate(raw, extra_entries=(), symbols=()):
           ' (void)syscall;(void)context;',
           f' for(;;){{if(s->pc=={u64(RETURN)})return PPU_OK;if(!budget)return PPU_BUDGET;--budget;switch(s->pc){{']
     for pc,body in sorted(compiled.items()):out.append(f' case {u64(pc)}: {{ {body} }} break;')
-    out+=[' default:return PPU_BAD_PC;}}}', 'int ppu_guest_run(uint64_t budget,uint64_t *result,PpuSyscall syscall,void *context){',
-          ' PpuState state={0};PpuState *s=&state;int rc;']
+    out+=[' default:return PPU_BAD_PC;}}}', 'int ppu_session_open(PpuSession *g){',
+          ' if(!g||g->opened)return PPU_STATE;', ' PpuState *s=&g->cpu;int rc;']
     for i,ss in enumerate(seg):
         img=f'image{i}' if ss.data else 'NULL'
         out.append(f' if((rc=ppu_map(s,{ss.base}u,{ss.size}u,{ss.flags}u,{img},{len(ss.data)}u)))goto done;')
     out += [f' if((rc=ppu_map(s,{STACK}u,{STACK_SIZE}u,6,NULL,0)))goto done;',
             f' s->r[1]={u64(STACK+STACK_SIZE-0x100)};s->r[2]={u64(toc)};s->r[11]={u64(env)};',
             f' s->r[12]={u64(entry if abi==2 else 0)};',
-            f' s->pc={u64(entry)};s->lr={u64(RETURN)};rc=execute(s,budget,syscall,context);',
-            ' if(result)*result=s->r[3];','done: ppu_drop(s);return rc;}',
+            f' s->pc={u64(entry)};s->lr={u64(RETURN)};g->opened=1;return PPU_OK;',
+            'done: ppu_session_close(g);return rc;}',
+            'int ppu_session_step(PpuSession *g,uint64_t budget,uint64_t *result,PpuSyscall syscall,void *context){',
+            ' if(!g||!g->opened)return PPU_STATE;',
+            ' if(!g->terminal){g->status=execute(&g->cpu,budget,syscall,context);',
+            '  g->terminal=g->status!=PPU_BUDGET && g->status!=PPU_YIELD;}',
+            ' if(result)*result=g->cpu.r[3];',
+            ' return g->status;}',
+            'int ppu_guest_run(uint64_t budget,uint64_t *result,PpuSyscall syscall,void *context){',
+            ' PpuSession g={0};int rc=ppu_session_open(&g);',
+            ' if(!rc)rc=ppu_session_step(&g,budget,result,syscall,context);',
+            ' ppu_session_close(&g);return rc;}',
             'int ppu_demo_run(uint64_t budget,uint64_t *result){return ppu_guest_run(budget,result,NULL,NULL);}', '']
     # set_cr can be unused for extremely small guests.
     if not any('set_cr(' in b for b in compiled.values()):

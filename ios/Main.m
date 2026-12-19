@@ -29,6 +29,8 @@
     TouchCanvas *_canvas; UILabel *_status, *_guide;
 #if TARGET_OS_SIMULATOR
     UIImageView *_softwareCanvas;
+    NSString *_sceneMarker;
+    uint64_t _sequenceLeft;
 #endif
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _scenePipeline;
@@ -39,6 +41,7 @@
     uint32_t _clearARGB, _lastInput;
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
+    HBGuestMachine _machine;
     CFTimeInterval _last;
 }
 
@@ -123,6 +126,12 @@
 #if TARGET_OS_SIMULATOR
 - (void)activateSimulatorProbeIfRequested {
     NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
+    if ([args containsObject:@"--hb-scene-sequence"]) {
+        hb_touch(&_pointer,.05f,.5f);
+        [self runGuestActivated:NO];
+        _sequenceLeft=_result;
+        _sceneMarker=[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-pan-right"];
+    }
     if ([args containsObject:@"--hb-scene-left"] || [args containsObject:@"--hb-scene-right"]) {
         hb_touch(&_pointer,[args containsObject:@"--hb-scene-right"]?.95f:.05f,.5f);
         [self runGuestActivated:NO];
@@ -161,10 +170,10 @@
 }
 - (void)runGuestActivated:(BOOL)activated {
     uint32_t input=hb_guest_input(_pointer.x,_pointer.y,activated);
-    if (_ranInput && !activated && _lastInput==input) return;
+    if (_ranInput && !activated && _lastInput==input && !_machine.guest.opened) return;
     _ranInput=YES; _lastInput=input&UINT32_C(0x0000ffff);
     HBGuestEffects effects={0};
-    int rc=hb_guest_tick(10000,input,&_result,&effects);
+    int rc=hb_machine_frame(&_machine,10000,input,&_result,&effects);
     _status.text=rc==PPU_OK ? [NSString stringWithFormat:@"Homebrew AOT · guest result %llu",(unsigned long long)_result]
                            : [NSString stringWithFormat:@"Homebrew AOT · guest stopped (%d)",rc];
     if (rc!=PPU_OK) return;
@@ -181,6 +190,7 @@
     [self refreshSoftwareCanvas];
 #endif
 }
+- (void)dealloc { hb_machine_reset(&_machine); }
 - (void)suspend:(NSNotification *)unused {
     _canvas.paused=YES; _last=0; [_player stop]; [_engine pause];
 }
@@ -214,7 +224,20 @@
     for (GCController *gc in GCController.controllers) if ((pad=gc.extendedGamepad)) break;
     BOOL activated=hb_pad(&_pointer,pad.leftThumbstick.xAxis.value,
         pad.leftThumbstick.yAxis.value,pad.buttonA.isPressed,dt);
+#if TARGET_OS_SIMULATOR
+    BOOL verifyPan=_sceneMarker && [NSFileManager.defaultManager fileExistsAtPath:_sceneMarker];
+    if (verifyPan) hb_touch(&_pointer,.95f,.5f);
+#endif
     [self runGuestActivated:activated];
+#if TARGET_OS_SIMULATOR
+    if (verifyPan) {
+        _sceneMarker=nil;
+        NSDictionary *proof=@{@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
+                              @"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
+        NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
+        [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-proof.json"] atomically:YES];
+    }
+#endif
     id<CAMetalDrawable> drawable=view.currentDrawable;
     if (!drawable || !_queue || drawable.texture.width!=HB_WIDTH || drawable.texture.height!=HB_HEIGHT) return;
     if (_showScene) {

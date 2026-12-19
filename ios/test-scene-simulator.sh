@@ -22,10 +22,17 @@ trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$out/HomebrewAOT.app"
 bundle=dev.homebrew.ppuaot
+data_dir="$(xcrun simctl get_app_container "$device" "$bundle" data)"
+# Fresh installation. Both captures must correspond to the very same app launch.
+launch="$(xcrun simctl launch "$device" "$bundle" --hb-scene-sequence)"
+pid="${launch##*: }"
+[[ "$pid" =~ ^[0-9]+$ ]]
 for side in left right; do
-    xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1 || true
-    xcrun simctl launch "$device" "$bundle" "--hb-scene-$side"
-    pan=0; if [[ "$side" == right ]];then pan=15; fi
+    pan=0
+    if [[ "$side" == right ]]; then
+        pan=15
+        touch "$data_dir/tmp/hb-scene-pan-right"
+    fi
     ok=false
     for attempt in 1 2 3 4 5; do
         sleep 2
@@ -36,4 +43,11 @@ for side in left right; do
     done
     "$ok"
 done
-printf '%s\n' 'Verified actual Metal rendering of two guest-controlled camera positions on iPhone Simulator.' > "$out/render-result.txt"
+cp "$data_dir/tmp/hb-scene-proof.json" "$out/guest-frame-sequence.json"
+python3 - "$out/guest-frame-sequence.json" "$pid" <<'CHECK'
+import json,sys
+with open(sys.argv[1]) as f: p=json.load(f)
+assert p["app_pid"]==int(sys.argv[2]) and 0<p["left_guest_frame"]<p["right_guest_frame"], p
+print("Same-process guest counters:",p)
+CHECK
+printf '%s\n' 'Verified two Metal camera frames and advancing guest heap counter in one iPhone Simulator process.' > "$out/render-result.txt"

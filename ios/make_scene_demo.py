@@ -68,7 +68,7 @@ def d(op,t,a,i):return op<<26|t<<21|a<<16|(i&65535)
 def x(t,a,b,xo):return 31<<26|t<<21|a<<16|b<<11|xo<<1
 def li(t,i):return d(14,t,0,i)
 
-def program(corrupt=False):
+def program(corrupt=False,streaming=False):
     vertices=mesh()
     packet=struct.pack(">II",0x48425343,len(vertices))
     packet+=b"".join(struct.pack(">III",vx,vy,c) for vx,vy,c in vertices)
@@ -76,12 +76,16 @@ def program(corrupt=False):
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
     sc=0x44000002
     body=[
-        li(11,0x4840),sc, d(28,3,9,255),li(7,4),x(9,9,7,539),  # shift = input.x >> 4
         # Allocate a 64 KiB guest page using the stock sys_memory_allocate ABI.
         # [sp+64] holds the returned 32-bit address. Stop on any guest error.
         d(15,3,0,1),li(4,0x200),d(14,5,1,64),li(11,348),sc,
         d(11,0,3,0),0x4c820020, # bnelr
-        d(32,8,1,64),d(15,10,0,2),d(14,12,8,0),d(14,5,10,0),
+        d(32,8,1,64),d(15,10,0,2),
+    ]
+    frame_pc=len(body)
+    body += [
+        li(11,0x4840),sc, d(28,3,9,255),li(7,4),x(9,9,7,539),  # shift = input.x >> 4
+        d(14,12,8,0),d(14,5,10,0),
         # Copy the original triangle packet to the new mapping as guest words.
         li(7,len(packet)//4),x(7,9,0,467),
         d(32,6,5,0),d(36,6,12,0),d(14,5,5,4),d(14,12,12,4),0x4200fff0,
@@ -89,9 +93,14 @@ def program(corrupt=False):
         d(32,6,12,0),x(6,6,9,266),d(36,6,12,0),d(14,12,12,12),0x4200fff0,
         d(14,3,10,len(packet)),li(4,len(clear)),li(11,0x4841),sc, # valid GPU clear first
         d(14,3,8,0),li(4,len(packet)),li(11,0x4844),sc,          # transactional draw
-        d(14,3,8,0),li(11,349),sc,d(11,0,3,0),0x4c820020,
-        li(3,len(vertices)//3),0x4e800020,
     ]
+    if streaming:
+        # Sequence number lives in the allocated page, outside the draw packet.
+        body += [d(32,3,8,0x4000),d(14,3,3,1),d(36,3,8,0x4000),li(11,0x4845),sc]
+        body.append(0x48000000 | (4*(frame_pc-len(body)) & 0x03fffffc))
+    else:
+        body += [d(14,3,8,0),li(11,349),sc,d(11,0,3,0),0x4c820020,
+                 li(3,len(vertices)//3),0x4e800020]
     assert len(vertices)<=240
     return fixture(body,packet+clear)
 
@@ -99,4 +108,5 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("elf",type=Path)
     p.add_argument("--corrupt",action="store_true")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt))
+    p.add_argument("--streaming",action="store_true")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming))

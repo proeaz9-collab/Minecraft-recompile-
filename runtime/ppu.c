@@ -69,3 +69,10 @@ int ppu_store_conditional(PpuState *s,uint64_t address,unsigned width,uint64_t v
   s->cr=(s->cr&UINT32_C(0x0fffffff))|(cr0<<28);
   return PPU_OK;
 }
+
+void ppu_session_close(PpuSession *session) {
+  if(session) {
+    ppu_drop(&session->cpu);
+    *session=(PpuSession){0};
+  }
+}

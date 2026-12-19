@@ -107,3 +107,21 @@ thousands of expected geometry and camera-sensitive pixels against a
 separate CPU reference (used in tests only). The CI scene job publishes
 its actual screenshots. To build a separate scene device archive, run
 `HB_SCENE_DEMO=1 bash ios/build-ipa.sh build/scene-ios`; it is unsigned.
+
+### Streaming original guest
+
+The Cell Valley package allocates one guest page at launch. Its PowerPC loop
+reads the latest input, builds triangles in that page, increments a counter in
+the page, then uses the private homebrew call 0x4845 to present. The iOS host
+resumes the *same* guest at its next instruction. Legacy return-per-input
+guests still get fresh memory after normal return. Each presentation has a
+10,000-instruction ceiling in the app: an over-budget or faulted frame stops
+the machine and publishes no partial effects. This is cooperative scheduling,
+not a complete PS3 process or thread scheduler.
+
+For standalone CPU scheduling, initialize a `PpuSession` with `{0}`, open it,
+and use `ppu_session_step` with a finite instruction budget. `PPU_BUDGET`
+preserves the next PC; `PPU_YIELD` consumes the yielding syscall exactly once.
+End with `ppu_session_close`. Never copy a live session or step it concurrently.
+`bash ios/test-scene.sh` also runs two isolated sessions and checks camera
+motion, heap counters, a latched budget fault and a deliberate reset.

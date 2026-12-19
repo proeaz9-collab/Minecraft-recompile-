@@ -21,6 +21,7 @@ uint32_t hb_guest_input(float x, float y, bool activated) {
 static int bridge_dispatch(PpuState *s, void *context) {
     HBTick *tick=context;
     switch (s->r[11]) {
+        case HB_SC_PRESENT: return PPU_YIELD;
         case HB_SC_INPUT:
             s->r[3]=tick->input;
             return PPU_OK;
@@ -70,13 +71,28 @@ static int bridge_dispatch(PpuState *s, void *context) {
     }
 }
 
-int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects) {
+int hb_machine_frame(HBGuestMachine *m,uint64_t budget,uint32_t input,uint64_t *result,HBGuestEffects *effects) {
+    if(!m) return PPU_STATE;
+    if(m->failure) return m->failure;
+    if(!m->guest.opened) {
+        int opened=ppu_session_open(&m->guest);
+        if(opened) { m->failure=opened; return opened; }
+    }
     HBTick tick={.input=input&UINT32_C(0x0100ffff)};
     uint64_t value;
-    int rc=ppu_guest_run(budget,&value,bridge_dispatch,&tick);
-    if (rc==PPU_OK) {
-        if (result) *result=value;
-        if (effects) *effects=tick.pending;
-    }
+    int rc=ppu_session_step(&m->guest,budget,&value,bridge_dispatch,&tick);
+    if(rc!=PPU_YIELD) ppu_session_close(&m->guest);
+    if(rc!=PPU_OK && rc!=PPU_YIELD) { m->failure=rc; return rc; }
+    if(result) *result=value;
+    if(effects) *effects=tick.pending;
+    return PPU_OK;
+}
+void hb_machine_reset(HBGuestMachine *m) {
+    if(m) { ppu_session_close(&m->guest); m->failure=0; }
+}
+int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects) {
+    HBGuestMachine machine={0};
+    int rc=hb_machine_frame(&machine,budget,input,result,effects);
+    hb_machine_reset(&machine);
     return rc;
 }

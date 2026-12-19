@@ -18,7 +18,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 28 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 29 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -34,3 +34,12 @@ State is based on observed tests, not planned support. The target title is **not
 13. `bash ios/test-scene.sh` tests the translated scene guest, motion and malformed-packet rollback. The separate Metal CI job attempts real iPhone Simulator captures and verifies original guest geometry and camera response.
 
 14. The Cell Valley guest allocates its triangle stream with LV2 call 348, transforms and submits it from the returned mapping, then frees it with call 349. The portable scene probe exercises this guest through the same bridge as the iOS host. The Cell suite separately checks budget queries, 64 KiB/1 MiB alignment, zeroing on reuse, atomic output-pointer failures and reservation invalidation. A preceding [Simulator run](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50479242034) verified both camera positions before the allocation change.
+
+15. The generated runtime offers bounded open/step/close sessions: registers,
+reservations, heap and PC survive budget slices and completed cooperative yield
+calls. Normal return and faults latch. The iOS host runs the streaming version
+of Cell Valley with one guest heap; a frame counter in that heap and a left →
+right → left camera test detect restarts or accumulated pan. The simulator CI
+now aims to capture both inputs in **one** app process, checks actual pixels
+and stores a guest-counter/PID proof. See the exact commit's run before
+claiming that a new simulator test passed.
