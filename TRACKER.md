@@ -9,6 +9,7 @@ State is based on observed tests, not planned support. The target title is **not
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries; standalone big-endian digital/analog CellPad report encoder | Guest module/PRX imports, threads, synchronization, filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
 | RSX to Metal | Two synthetic RSX methods: set packed clear color and clear a fixed target; streamed by the guest via a private probe call; native Metal clear and blit demo | Guest FIFO/MMIO mapping, rendering/shaders, textures, GPU synchronization |
+| Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Private synthetic guest ABI can read a touch or controller sample and request an AVAudioEngine PCM beep | Guest-driven CellAudio, controller imports and end-to-end device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
 | Retail Minecraft compatibility | Not verified; no retail files used | No game compatibility claim. All bring-up uses original homebrew and synthetic tests. |
@@ -24,3 +25,4 @@ State is based on observed tests, not planned support. The target title is **not
 6. Native PPU → sc → LV2 dispatch cross-module regression is included with the PPU suite.
 7. Verified 20 PPU cases using Zig 0.15.2 to cross-compile AArch64 Linux executables and QEMU user mode to execute them on an x86-64 host. The synthetic demo produced `status=0 r3=42`. Native Linux ARM64 workflow and unsigned iOS device-package workflow are separate checks.
 8. A separate acceptance script compiles original C to both PowerPC64 ELF ABIs, statically translates a real indirect function call, and checks return value 42 and a fault for undeclared targets.
+9. `bash ios/capture-menu.sh` runs the translated PPC menu guest and records the actual initial, activated-probe and audio-request framebuffers.

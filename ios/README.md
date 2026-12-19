@@ -55,3 +55,23 @@ signature, verifies ZIP integrity, and outputs
 push, pull request or manual dispatch. The IPA is **unsigned**; it is not
 ready for installation on a stock device. A successful macOS CI build
 verifies compilation and packaging, not execution on a physical iPhone.
+
+
+## Homebrew menu acceptance
+
+The default iOS fixture starts in a small diagnostic **HOMEBREW AOT** menu.
+The translated guest receives a touch or controller sample and chooses a
+row and whether to activate it through the bounded project-local menu ABI.
+**RUN PROBE** reports return value 42. **AUDIO TEST** lets the guest request
+a tone; the menu reports the request, not that audio was played on a device.
+The top 16 pixels of the native view come from the Metal clear pass and the
+remaining 128 pixels from the portable menu rasterizer. Custom readable ELF
+files that do not use the menu call retain the simpler host visualization.
+
+`bash ios/capture-menu.sh` runs the PPC fixture through AOT compilation and
+the same portable rasterizer, checks idle/run/audio states, and writes actual
+256×144 PNG captures. The Linux ARM64 job publishes those files and provenance
+in the **HomebrewAOT-Linux-ARM64-menu** artifact. Repository previews:
+[startup](../docs/homebrew-menu.png) and [probe passed](../docs/homebrew-run-probe.png).
+These are captures of Linux-rendered pixels, not iPhone screenshots. They
+are neither the original Minecraft menu nor evidence that Minecraft runs.

@@ -43,6 +43,13 @@ static int bridge_dispatch(PpuState *s, void *context) {
             tick->pending.wants_tone=true; /* Coalesce a burst to one cue per tick. */
             s->r[3]=0;
             return PPU_OK;
+        case HB_SC_MENU:
+            if (s->r[3]>1 || s->r[4]>1) return PPU_SYSCALL;
+            tick->pending.has_menu=true;
+            tick->pending.menu_row=(uint8_t)s->r[3];
+            tick->pending.menu_activated=s->r[4]!=0;
+            s->r[3]=0;
+            return PPU_OK;
         default:
             return ppu_lv2_dispatch(s,NULL);
     }

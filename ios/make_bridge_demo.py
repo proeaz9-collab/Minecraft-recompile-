@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples"))
 from make_demo import fixture
 
-SC_INPUT, SC_CLEAR, SC_TONE = 0x4840, 0x4841, 0x4842
+SC_INPUT, SC_CLEAR, SC_TONE, SC_MENU = 0x4840, 0x4841, 0x4842, 0x4843
 SC = 0x44000002
 BLR = 0x4E800020
 
@@ -31,6 +31,22 @@ def program(mode):
         li(11, SC_TONE), SC,
         li(3, 42), BLR,
     ]
+    if mode == "menu":
+        # Keep the existing clear/tone fixture stable. Menu guest computes its
+        # own row and activation output from the quantized host input.
+        words=words[:10]+[
+            d_form(28, 8, 9, 0xff00),      # Extract packed Y coordinate.
+            d_form(10, 0, 9, 0x8c00),     # Around y=79 in the 144-pixel frame.
+            li(3, 0), 0x41800008, li(3, 1),
+            d_form(29, 8, 9, 0x100),
+            li(4, 0), 0x41820008, li(4, 1),
+            d_form(24, 3, 10, 0),         # preserve row across SC_MENU
+            li(11, SC_MENU), SC,
+            d_form(11, 0, 10, 1), 0x40820018,  # not AUDIO TEST → skip sound
+            d_form(11, 0, 4, 1), 0x40820010,   # idle → skip sound
+            li(11, SC_TONE), SC, 0x48000004,
+            li(3, 42), BLR,
+        ]
     if mode == "bad-length":
         words[7] = li(4, 36)
     elif mode == "bad-address":
@@ -42,7 +58,7 @@ def program(mode):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--mode", choices=("normal", "bad-length", "bad-address", "late-fault"),
+    parser.add_argument("--mode", choices=("normal", "menu", "bad-length", "bad-address", "late-fault"),
                         default="normal")
     args = parser.parse_args()
     args.output.write_bytes(program(args.mode))

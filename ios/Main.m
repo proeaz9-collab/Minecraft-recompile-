@@ -5,6 +5,7 @@
 #import <AVFoundation/AVFoundation.h>
 #include "HostSurface.h"
 #include "GuestBridge.h"
+#include "HomebrewMenu.h"
 #include <math.h>
 
 /* This view accepts pointer events only in its displayed framebuffer area. */
@@ -29,7 +30,8 @@
     AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
     HBPointer _pointer; uint64_t _result;
     uint32_t _clearARGB, _lastInput;
-    BOOL _ranInput;
+    BOOL _ranInput, _showMenu;
+    HBMenu _menu;
     CFTimeInterval _last;
 }
 
@@ -44,7 +46,7 @@
     _status.font=[UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightSemibold];
     _guide.font=[UIFont systemFontOfSize:14];
     _pointer=(HBPointer){.5f,.5f,false}; _clearARGB=0xff142035u;
-    _guide.text=@"Move to change the guest’s clear color. Tap or press A to request its test tone.";
+    _guide.text=@"Tap a row, or move the gamepad stick and press A.";
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
     if (!dev) { _guide.text=@"Metal is unavailable on this device."; return; }
@@ -88,6 +90,8 @@
                            : [NSString stringWithFormat:@"Homebrew AOT · guest stopped (%d)",rc];
     if (rc!=PPU_OK) return;
     if (effects.has_clear) _clearARGB=effects.argb;
+    _showMenu=effects.has_menu;
+    if (_showMenu) hb_menu_update(&_menu,effects.menu_row,effects.menu_activated,_result==42);
     if (effects.wants_tone) [self playTone];
 }
 - (void)suspend:(NSNotification *)unused {
@@ -129,8 +133,11 @@
     /* A staging buffer lives until the retained-reference command buffer completes. */
     const NSUInteger length=HB_WIDTH*HB_HEIGHT*4;
     id<MTLBuffer> stage=[view.device newBufferWithLength:length options:MTLResourceStorageModeShared];
-    if (!stage || !hb_frame(&_pointer,_result,stage.contents,stage.length)) return;
     uint32_t argb=_clearARGB;
+    if (!stage) return;
+    BOOL rendered=_showMenu ? hb_menu_frame(&_menu,argb,stage.contents,stage.length)
+                           : hb_frame(&_pointer,_result,stage.contents,stage.length);
+    if (!rendered) return;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     MTLRenderPassDescriptor *rp=[MTLRenderPassDescriptor renderPassDescriptor];
     rp.colorAttachments[0].texture=drawable.texture;
@@ -140,10 +147,12 @@
         ((argb>>8)&255)/255.,(argb&255)/255.,(argb>>24)/255.);
     id<MTLRenderCommandEncoder> render=[cmd renderCommandEncoderWithDescriptor:rp]; [render endEncoding];
     id<MTLBlitCommandEncoder> blit=[cmd blitCommandEncoder];
-    NSUInteger x=(NSUInteger)(_pointer.x*(HB_WIDTH-1))/64*64;
-    NSUInteger y=(NSUInteger)(_pointer.y*(HB_HEIGHT-1))/16*16;
+    NSUInteger x=_showMenu ? 0 : (NSUInteger)(_pointer.x*(HB_WIDTH-1))/64*64;
+    NSUInteger y=_showMenu ? HB_MENU_TOP : (NSUInteger)(_pointer.y*(HB_HEIGHT-1))/16*16;
+    NSUInteger width=_showMenu ? HB_WIDTH : 64;
+    NSUInteger height=_showMenu ? HB_HEIGHT-HB_MENU_TOP : 16;
     [blit copyFromBuffer:stage sourceOffset:(y*HB_WIDTH+x)*4 sourceBytesPerRow:HB_WIDTH*4
-     sourceBytesPerImage:0 sourceSize:MTLSizeMake(64,16,1) toTexture:drawable.texture destinationSlice:0
+     sourceBytesPerImage:0 sourceSize:MTLSizeMake(width,height,1) toTexture:drawable.texture destinationSlice:0
         destinationLevel:0 destinationOrigin:MTLOriginMake(x,y,0)];
     [blit endEncoding]; [cmd presentDrawable:drawable]; [cmd commit];
 }

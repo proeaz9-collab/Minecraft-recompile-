@@ -68,3 +68,11 @@ an array. The `--code-symbol hb_reduce` option resolves the static function
 symbol (including an ELFv1 descriptor) at build time. Without the declaration,
 the call faults rather than interpreting or generating code at runtime.
 Stripped inputs can use `--code-entry` instead when the entry is known.
+
+
+### Visible homebrew menu
+
+[Startup framebuffer](docs/homebrew-menu.png) · [Run Probe result](docs/homebrew-run-probe.png)
+are real captures of the translated guest driving the portable framebuffer on
+Linux. Reproduce them with `bash ios/capture-menu.sh`. The default iOS app uses
+the same menu and guest. These images are not captures from iPhone or Minecraft.

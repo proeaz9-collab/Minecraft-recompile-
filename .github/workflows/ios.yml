@@ -33,6 +33,16 @@ jobs:
           python3 -B -m unittest discover -s tests -v
           sh runtime/cell/test.sh
           bash ios/test-host.sh
+      - name: Capture the actual guest-driven homebrew menu framebuffer
+        run: bash ios/capture-menu.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomebrewAOT-Linux-ARM64-menu
+          path: |
+            build/menu/*.png
+            build/linux-arm64/build-info.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Install independent PowerPC cross assembly and link tools
         run: sudo apt-get update && sudo apt-get install -y clang binutils-powerpc64-linux-gnu
       - name: Translate and run compiler-generated PowerPC64 ELFv1 and ELFv2
