@@ -10,7 +10,7 @@ State is based on observed tests, not planned support. The target title is **not
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; standalone big-endian digital/analog CellPad report encoder | Guest module/PRX imports, threads, synchronization, general filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
-| RSX to Metal | Validated guest clear packets and a bounded RSX-like colored triangle stream; guest transforms camera positions before real Metal rendering via precompiled shaders | Stock RSX FIFO/MMIO, game shaders, textures, GPU synchronization |
+| RSX to Metal | Validated guest clear packets, private diagnostic triangles and a bounded stock-method immediate triangle subset; guest transforms camera positions before real Metal rendering via precompiled shaders | Stock RSX FIFO/MMIO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Private synthetic guest ABI can read a touch or controller sample and request an AVAudioEngine PCM beep | Guest-driven CellAudio, controller imports and end-to-end device verification |
 | Native iOS / IPA | Compiles generated C offline, links native iOS arm64 app; macOS unsigned packaging script and GitHub Actions recipe | Normal signing for physical devices, physical iPhone execution; inspect Actions for actual build results |
@@ -51,3 +51,18 @@ probe supplies the same ELF with missing, truncated, correct, and altered
 assets. Only the complete assets render, and changing a source color changes
 the decoded vertex. The filesystem suite also exercises offset isolation,
 bounded short reads, EOF and permission faults. No host path is exposed.
+
+17. The bundled streaming guest constructs big-endian NV4097 immediate draw
+method words in its heap and submits them to the Metal bridge. A separate
+literal FIFO test checks component order, non-incrementing writes and rejection
+of incomplete/oversized batches. These are stock draw methods, **not** stock
+FIFO transport, programmable shaders or complete RSX emulation.
+
+Branch handoff: `homebrew/lv2-user-memory`. Working sequence: allocate a guest
+page → read the separate original mesh via LV2 → assemble method words in PPU
+code → decode and submit triangles to Metal → present and resume the very same
+PPU session. Run `bash ios/test-scene.sh` for native probes, then check the
+exact Actions revision for simulator/IPA status. [Allocator milestone CI](https://github.com/proeaz9-collab/Minecraft-recompile-/actions/runs/50480811140)
+passed all five jobs. Later revisions require their own evidence. Next substantial
+graphics gaps are vertex arrays/indexed drawing, normal RSX command-buffer
+transport and programmable transforms. No retail executable or assets were used.

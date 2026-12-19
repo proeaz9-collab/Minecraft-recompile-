@@ -52,9 +52,10 @@ static int bridge_dispatch(PpuState *s, void *context) {
             tick->pending.menu_activated=s->r[4]!=0;
             s->r[3]=0;
             return PPU_OK;
-        case HB_SC_SCENE: {
+        case HB_SC_SCENE: case HB_SC_RSX_FIFO: {
+            const bool fifo=s->r[11]==HB_SC_RSX_FIFO;
             const uint64_t addr=s->r[3],len=s->r[4];
-            uint8_t bytes[HB_SCENE_WIRE_MAX];
+            uint8_t bytes[HB_RSX_DRAW_MAX];
             if((addr&3) || len<12 || len>sizeof bytes || addr>UINT32_MAX ||
                addr+len>UINT64_C(0x100000000))return PPU_SYSCALL;
             for(size_t i=0;i<len;i++){
@@ -62,7 +63,8 @@ static int bridge_dispatch(PpuState *s, void *context) {
                 if(ppu_read(s,addr+i,1,&one)!=PPU_OK)return PPU_SYSCALL;
                 bytes[i]=(uint8_t)one;
             }
-            if(!hb_scene_decode(bytes,(size_t)len,&tick->pending.scene))return PPU_SYSCALL;
+            if(!(fifo ? hb_rsx_immediate(bytes,(size_t)len,&tick->pending.scene) :
+                         hb_scene_decode(bytes,(size_t)len,&tick->pending.scene)))return PPU_SYSCALL;
             tick->pending.has_scene=true;
             s->r[3]=0;
             return PPU_OK;

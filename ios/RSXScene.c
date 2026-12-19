@@ -27,3 +27,36 @@ bool hb_scene_metal_vertices(const HBScene *s,HBMetalVertex *out,size_t capacity
     }
     return true;
 }
+
+bool hb_rsx_immediate(const uint8_t *bytes,size_t length,HBScene *out) {
+    if(!bytes || !out || !length || length%4 || length>HB_RSX_DRAW_MAX) return false;
+    HBScene pending={0};
+    uint32_t color=0;
+    unsigned phase=0; /* before, inside, ended */
+    bool has_color=false;
+    while(length) {
+        uint32_t h=be32(bytes); bytes+=4; length-=4;
+        unsigned count=(h>>18)&0x7ff,method=h&0x1ffc;
+        bool repeated=(h&UINT32_C(0x40000000))!=0;
+        if(phase==2 || !count || count>length/4 || (h&~UINT32_C(0x5ffc1ffc))) return false;
+        for(unsigned i=0;i<count;i++,bytes+=4,length-=4) {
+            uint32_t word=be32(bytes);
+            if(method==0x1808) { /* NV4097_SET_BEGIN_END */
+                if(!phase && word==5)phase=1; /* triangles */
+                else if(phase==1 && !word && pending.count && !(pending.count%3))phase=2;
+                else return false;
+            } else if(phase==1 && method==0x194c) { /* 4UB, attribute 3 */
+                color=(word&UINT32_C(0xff00ff00))|((word&255)<<16)|((word>>16)&255);
+                has_color=true;
+            } else if(phase==1 && method==0x1900 && has_color) { /* 2I, attribute 0 */
+                unsigned x=word&65535,y=word>>16;
+                if(x>HB_WIDTH || y>HB_HEIGHT || pending.count==HB_SCENE_MAX_VERTICES)return false;
+                pending.v[pending.count++]=(HBSceneVertex){(uint16_t)x,(uint16_t)y,color};
+            } else return false;
+            if(!repeated) method+=4;
+        }
+    }
+    if(phase!=2)return false;
+    *out=pending;
+    return true;
+}

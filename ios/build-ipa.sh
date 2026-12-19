@@ -15,7 +15,7 @@ if [[ -n "${HB_BUILD_INFO:-}" ]]; then
 fi
 elf="${HB_ELF:-$tmp/demo.elf}"
 if [[ -z "${HB_ELF:-}" ]]; then
-  if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then python3 -B ios/make_scene_demo.py "$elf" --streaming --asset "$app/cell-valley.mesh"
+  if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then python3 -B ios/make_scene_demo.py "$elf" --fifo --streaming --asset "$app/cell-valley.mesh"
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
 python3 tools/ppu_aot.py "$elf" -o "$tmp/guest.c"

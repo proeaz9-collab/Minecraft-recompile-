@@ -131,3 +131,19 @@ resource. Startup mounts those immutable bytes at `/app_home/cell-valley.mesh`
 before running the PPU. The streaming ELF uses ordinary file syscalls to bring
 its geometry into the guest heap; there is no embedded backup mesh in this
 ELF. The host never looks up an on-device path supplied by a guest.
+
+### Immediate RSX method profile
+
+The current streaming guest emits actual NV4097 BEGIN/END (triangles) at
+0x1808, 4UB on attribute 3 at 0x194c and signed 2I on attribute 0 at 0x1900.
+Increasing and non-incrementing method packet headers on subchannel 0 are
+checked; unsupported registers, control flow, incomplete geometry and invalid
+coordinates reject the batch without publication. The fixed Metal shader
+interprets attribute 0 as integer pixel coordinates in a 256×144 canvas and
+attribute 3 as RGBA. This is a deliberately narrow **payload** profile: guest
+submission still uses private homebrew call 0x4846, not a PS3 MMIO FIFO or a
+CellGcm import, and no guest shader is being translated. Up to 240 vertices
+per triangle batch. Legacy diagnostic packets remain usable.
+
+Public wire references: [PSL1GHT register constants](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/rsx/nv40.h)
+and [immediate attribute writers](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/librsx/commands_impl.h).

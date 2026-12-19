@@ -7,7 +7,7 @@
 #include "RSXScene.h"
 
 /* Project-local homebrew ABI; never PlayStation LV2 or a Cell library ABI. */
-enum { HB_SC_INPUT=0x4840, HB_SC_CLEAR=0x4841, HB_SC_TONE=0x4842, HB_SC_MENU=0x4843, HB_SC_SCENE=0x4844, HB_SC_PRESENT=0x4845 };
+enum { HB_SC_INPUT=0x4840, HB_SC_CLEAR=0x4841, HB_SC_TONE=0x4842, HB_SC_MENU=0x4843, HB_SC_SCENE=0x4844, HB_SC_PRESENT=0x4845, HB_SC_RSX_FIFO=0x4846 };
 typedef struct {
     uint32_t argb;
     bool has_clear;

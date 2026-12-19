@@ -12,6 +12,10 @@ typedef struct {
     HBSceneVertex v[HB_SCENE_MAX_VERTICES];
 } HBScene;
 typedef struct { float x,y; uint32_t argb; } HBMetalVertex;
+/* Supported NV4097 immediate draw subset. Caller supplies the FIFO words,
+ * not a DMA/MMIO device. Fixed host shader binds attr0=xy, attr3=rgba. */
+enum { HB_RSX_DRAW_MAX=16+16*HB_SCENE_MAX_VERTICES };
+bool hb_rsx_immediate(const uint8_t *bytes,size_t length,HBScene *output);
 bool hb_scene_decode(const uint8_t *bytes,size_t length,HBScene *output);
 bool hb_scene_metal_vertices(const HBScene *scene,HBMetalVertex *output,size_t capacity);
 #endif

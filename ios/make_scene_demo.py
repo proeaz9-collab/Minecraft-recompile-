@@ -75,7 +75,7 @@ def scene_asset(corrupt=False):
     packet+=struct.pack(">I",0 if corrupt else 0x4842454e)
     return packet
 
-def program(corrupt=False,streaming=False,external=False):
+def program(corrupt=False,streaming=False,external=False,fifo=False):
     vertices=mesh()
     packet=scene_asset(corrupt)
     clear=struct.pack(">III",0x00081d90,CLEAR,0xf0)
@@ -107,15 +107,35 @@ def program(corrupt=False,streaming=False,external=False):
     frame_pc=len(body)
     body += [
         li(11,0x4840),sc, d(28,3,9,255),li(7,4),x(9,9,7,539),  # shift = input.x >> 4
+    ]
+    if fifo:
+        def method(reg,offset):return [d(15,reg,0,4),d(24,reg,reg,offset)] # (count=1)<<18 | offset
+        # Build actual method headers and packed arguments in writable guest
+        # memory, using asset geometry (not a pre-recorded GPU trace).
+        body += [*method(15,0x1808),*method(16,0x194c),*method(17,0x1900),
+                 d(36,15,8,0),li(6,5),d(36,6,8,4),d(14,12,8,8),d(14,5,source,8),
+                 li(7,len(vertices)),x(7,9,0,467)]
+        loop=len(body)
+        body += [d(36,16,12,0),d(32,6,5,8),d(36,6,12,4),
+                 d(34,6,5,9),d(38,6,12,7),d(34,6,5,11),d(38,6,12,5), # ARGB -> AABBGGRR
+                 d(36,17,12,8),d(32,6,5,4),d(44,6,12,12),          # signed 16-bit y, then x
+                 d(32,6,5,0),x(6,6,9,266),d(44,6,12,14),
+                 d(14,12,12,16),d(14,5,5,12)]
+        body.append(0x42000000|(4*(loop-len(body))&0xfffc))
+        body += [d(36,15,12,0),li(6,1 if corrupt else 0),d(36,6,12,4)]
+        draw_size,submit=16+16*len(vertices),0x4846
+    else:
+        body += [
         d(14,12,8,0),d(14,5,source,0),
         # Copy the original triangle packet to the new mapping as guest words.
         li(7,len(packet)//4),x(7,9,0,467),
         d(32,6,5,0),d(36,6,12,0),d(14,5,5,4),d(14,12,12,4),0x4200fff0,
         d(14,12,8,8),li(7,len(vertices)),x(7,9,0,467),
         d(32,6,12,0),x(6,6,9,266),d(36,6,12,0),d(14,12,12,12),0x4200fff0,
-        d(14,3,10,clear_off),li(4,len(clear)),li(11,0x4841),sc, # valid GPU clear first
-        d(14,3,8,0),li(4,len(packet)),li(11,0x4844),sc,          # transactional draw
-    ]
+        ]
+        draw_size,submit=len(packet),0x4844
+    body += [d(14,3,10,clear_off),li(4,len(clear)),li(11,0x4841),sc,
+             d(14,3,8,0),li(4,draw_size),li(11,submit),sc]
     if streaming:
         # Sequence number lives in the allocated page, outside the draw packet.
         body += [d(32,3,8,0x4000),d(14,3,3,1),d(36,3,8,0x4000),li(11,0x4845),sc]
@@ -132,5 +152,6 @@ if __name__=="__main__":
     p.add_argument("--corrupt",action="store_true")
     p.add_argument("--streaming",action="store_true")
     p.add_argument("--asset",type=Path,help="emit separate bundled stock-FS mesh, never a fallback inside ELF")
-    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset)))
+    p.add_argument("--fifo",action="store_true",help="emit standard RSX immediate triangle method words")
+    args=p.parse_args();args.elf.write_bytes(program(args.corrupt,args.streaming,bool(args.asset),args.fifo))
     if args.asset:args.asset.write_bytes(scene_asset(args.corrupt))
