@@ -42,6 +42,12 @@ class PpuTests(unittest.TestCase):
         self.assertEqual(self.run_guest(fixture([d(14,4,0,3),d(14,3,0,33),m(23,4,3,3,0,31),BLR])),
                          (0,6))
 
+    def test_count_leading_zeros_edge_cases(self):
+        for op,width in ((26,32),(58,64)):
+            self.assertEqual(self.run_guest(fixture([d(14,3,0,0),xo(3,3,0,op),BLR])),(0,width))
+            with self.assertRaises(InputError):
+                generate(fixture([xo(3,3,1,op),BLR]))
+
     def test_demo(self):self.assertEqual(self.run_guest(fixture()),(0,42))
     def test_descriptor_toc(self):
         self.assertEqual(self.run_guest(fixture([d(14,3,2,7),BLR],descriptor=True)),(0,0x20007))

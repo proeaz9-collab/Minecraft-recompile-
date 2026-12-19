@@ -4,9 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 case "${1:-}" in
     fpu) fixture=examples/fpu_guest.c; label="scalar floating-point" ;;
+    clz) fixture=examples/clz_guest.c; label="count leading zeros" ;;
     rotword) fixture=examples/word_rotate_guest.c; label="word rotate/mask" ;;
     atomics) fixture=examples/atomic_guest.c; label="32/64-bit atomics" ;;
-    *) echo "usage: $0 fpu|atomics|rotword" >&2; exit 2 ;;
+    *) echo "usage: $0 fpu|atomics|rotword|clz" >&2; exit 2 ;;
 esac
 d="$(mktemp -d)"
 trap 'rm -rf "$d"' EXIT
@@ -21,6 +22,10 @@ qemu="${QEMU_PPC64:-qemu-ppc64}"
 if [[ "${1:-}" == rotword ]]; then
     # Positive control: the real compiler actually selected a word rotate.
     grep -Eq '[[:space:]](rlwinm|rlwnm|rlwimi|rotlw|rotlwi|slwi|srwi|extrwi|insrwi)[.[:space:]]' "$d/guest.s"
+fi
+if [[ "${1:-}" == clz ]]; then
+    grep -Eq '[[:space:]]cntlzw[.[:space:]]' "$d/guest.s"
+    grep -Eq '[[:space:]]cntlzd[.[:space:]]' "$d/guest.s"
 fi
 "$as" -a64 -o "$d/guest.o" "$d/guest.s"
 "$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"

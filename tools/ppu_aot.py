@@ -314,6 +314,9 @@ def translate(pc,w):
             expr={444:f'{t}|{b}',316:f'{t}^{b}',28:f'{t}&{b}',124:f'~({t}|{b})',
                   60:f'{t}&~{b}',412:f'{t}|~{b}',284:f'~({t}^{b})',476:f'~({t}&{b})'}[xo]
             body=f'{a}={expr};';dest=a
+        elif xo in (26,58):
+            if rb:fail('reserved count-leading-zero RB field')
+            body=f'{a}=leading_zeros({t},{32 if xo==26 else 64});';dest=a
         elif xo in (954,922,986) and rb==0:
             body=f'{a}=sign_extend({t},{ {954:8,922:16,986:32}[xo] });';dest=a
         elif xo in (24,536,27,539):
@@ -394,6 +397,11 @@ static inline void set_cr(PpuState *s,unsigned field,uint64_t a,uint64_t b,unsig
 ROTATE64 = """static inline uint64_t rotate64(uint64_t x,unsigned n){
  return (x<<n)|(x>>((64-n)&63));
 }"""
+LEADING_ZEROS = """static inline unsigned leading_zeros(uint64_t value,unsigned width){
+ uint64_t bit=UINT64_C(1)<<(width-1);unsigned count=0;
+ for(;bit && !(value&bit);bit>>=1)++count;
+ return count;
+}"""
 WORD_ROTATE = """static inline uint64_t word_rotate(uint64_t x,unsigned n){
  uint32_t w=(uint32_t)x, r=(uint32_t)((w<<n)|(w>>((32-n)&31)));
  return ((uint64_t)r<<32)|r;
@@ -463,6 +471,7 @@ def generate(raw, extra_entries=(), symbols=(), entry_format='auto', opd_roots=(
         out[0]=PROLOGUE.split('static inline')[0]
     if any('sign_extend(' in b for b in compiled.values()):out.insert(1,SIGN_EXTEND)
     if any('add_flags(' in b for b in compiled.values()):out.insert(1,ADD_FLAGS)
+    if any('leading_zeros(' in b for b in compiled.values()):out.insert(1,LEADING_ZEROS)
     if any('word_rotate(' in b for b in compiled.values()):out.insert(1,WORD_ROTATE)
     if any('rotate64(' in b for b in compiled.values()):out.insert(1,ROTATE64)
     if any('s->f[' in b for b in compiled.values()):out.insert(1,'#include "ppu_fpu.h"')

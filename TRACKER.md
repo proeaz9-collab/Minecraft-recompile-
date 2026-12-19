@@ -438,3 +438,15 @@ and rejection of stale frames, stale counters and wrong execution-environment
 labels. The raw last frame differs from the previous one at (7,3) only.
 The iOS harness is prepared and its shell syntax was checked; these are
 not actual screenshots of an iPhone Simulator, which needs macOS/Xcode.
+
+34. **Local: integer count-leading-zero instructions.** The translator now
+supports cntlzw/cntlzd, with and without the record bit, in portable C11.
+It checks the chosen width even when all its bits are zero, handles source
+and destination aliasing, preserves XER, and rejects a nonzero reserved
+operand field. A real original C function compiled by Clang selected both
+mnemonics and returned 42 natively translated and in QEMU PowerPC64.
+`bash examples/test_word_rotate.sh clz` compares 272 exact (GPR, CR, XER)
+triples to QEMU, including every possible leading-bit position, recordings,
+nonrecording forms, high-word-only inputs, flagged and zero results. Both
+the x86-64 Linux target and the AArch64 Linux target under QEMU matched
+all cases. No broader special-register or retail compatibility is implied.
