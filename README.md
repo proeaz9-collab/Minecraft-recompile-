@@ -76,3 +76,18 @@ Stripped inputs can use `--code-entry` instead when the entry is known.
 are real captures of the translated guest driving the portable framebuffer on
 Linux. Reproduce them with `bash ios/capture-menu.sh`. The default iOS app uses
 the same menu and guest. These images are not captures from iPhone or Minecraft.
+
+### Scalar floating-point acceptance
+
+The homebrew profile supports scalar binary64 add, subtract, multiply and
+divide; comparisons (`fcmpu`); bit-preserving copies and signs; binary32
+and binary64 memory transfers and single-precision rounding; signed
+integer-word truncation and signed 64-bit integer-to-double conversion.
+It assumes the host’s normal IEEE rounding and does not model guest FPSCR
+updates, traps, other rounding modes, floating record forms, SIMD, or
+NaN payload propagation. Do not compile the host with fast-math.
+
+With Clang, GNU PowerPC64 binutils and QEMU user-mode, run
+`bash examples/test_fpu_guest.sh`. The ordinary C fixture is compiled to
+a genuine big-endian PowerPC64 ELF. The translated run and the original
+instructions run through the independent PowerPC64 CPU both return 42.

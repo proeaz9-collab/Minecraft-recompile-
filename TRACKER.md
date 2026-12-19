@@ -4,7 +4,8 @@ State is based on observed tests, not planned support. The target title is **not
 
 | Area | Implemented in this checkpoint | Open work |
 |---|---|---|
-| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor or ELFv2 global entry; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), atomic reservation state, FPU/VMX, complete ABI, PRX/TLS and imports |
+| PPU AOT | ELF64 BE PPC64 static direct entry, ELFv1 descriptor or ELFv2 global entry; offline C11 lowering; scalar arithmetic with XER CA/OV/SO, shifts/sign extension and doubleword rotate/mask, comparisons/CR fields, direct and LR/CTR branches, XER/LR/CTR moves, immediate/indexed/update scalar memory and an sc callback | Broader compiler-generated instruction coverage and indirect target discovery (currently requires declared executable addresses or function symbols), atomic reservation state, full FPU/VMX, complete ABI, PRX/TLS and imports |
+| Scalar PPU floating point | Binary64 arithmetic, unordered compare and CR fields, sign/bit moves, binary32 and 64-bit guest memory, limited conversion, including 32-bit truncation via stfiwx | FPSCR, guest rounding/traps/record forms, scalar single-precision arithmetic, SIMD and PS3 exception fidelity |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Kernel page allocator, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
 | LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries; standalone big-endian digital/analog CellPad report encoder | Guest module/PRX imports, threads, synchronization, filesystem; no real CellPad/CellAudio imports; diagnostic homebrew calls are not stock guest APIs |
@@ -16,7 +17,7 @@ State is based on observed tests, not planned support. The target title is **not
 
 ## Checks
 
-1. `python3 -B -m unittest discover -s tests -v`: 22 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
+1. `python3 -B -m unittest discover -s tests -v`: 25 PPU regression cases plus 2 provenance tests cover native host execution, LR/CTR control flow, signed CR conditions, big endian data and BSS, syscall hooks, limits, permissions and malformed inputs.
 2. Execute the README example and check `status=0 r3=42`. This is an observable result from translated code, not a canned success value.
 3. iPhone installation and real device execution require separate testing and normal Apple signing. No unsigned archive can establish device behavior by itself.
 
@@ -27,3 +28,4 @@ State is based on observed tests, not planned support. The target title is **not
 8. A separate acceptance script compiles original C to both PowerPC64 ELF ABIs, statically translates a real indirect function call, and checks return value 42 and a fault for undeclared targets.
 9. `bash ios/capture-menu.sh` runs the translated PPC menu guest and records the actual initial, activated-probe and audio-request framebuffers.
 10. Hosted Simulator job boots, installs and launches an iPhone Simulator build and checks startup and probe-result screenshot pixels. It publishes captures and exact-commit provenance. Check the individual run for a verified result (separate from physical iPhone execution).
+11. `bash examples/test_fpu_guest.sh` compares a real compiler-generated floating-point C guest to QEMU PowerPC64. Both independently return 42.

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Real PPC64 ELFv2 from original C. Compare AOT execution with QEMU's PPC64 CPU.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+d="$(mktemp -d)"
+trap 'rm -rf "$d"' EXIT
+clang="${PPC_CLANG:-clang}"
+as="${PPC_AS:-powerpc64-linux-gnu-as}"
+ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
+cc="${CC:-cc}"
+qemu="${QEMU_PPC64:-qemu-ppc64}"
+"$clang" --target=powerpc64-linux-gnu -mabi=elfv2 -mcpu=970 -ffreestanding -O1 -g0 \
+    -ffp-contract=off -fno-addrsig -fno-stack-protector -fno-pie \
+    -S examples/fpu_guest.c -o "$d/guest.s"
+"$as" -a64 -o "$d/guest.o" "$d/guest.s"
+"$ld" -static -e guest_entry "$d/guest.o" -o "$d/guest.elf"
+python3 -B tools/ppu_aot.py "$d/guest.elf" -o "$d/guest.c"
+"$cc" -std=c11 -Wall -Wextra -Werror -pedantic -Iruntime \
+    runtime/ppu.c "$d/guest.c" examples/run.c -o "$d/native"
+translated="$("$d/native")"
+[[ "$translated" == 'status=0 r3=42' ]]
+# Linux-only adapter for the independent CPU oracle. The recompiler never
+# receives this ELF or implements the host Linux exit syscall.
+cat > "$d/reference.s" <<'ASM'
+.abiversion 2
+.text
+.globl ppc_ref_start
+.type ppc_ref_start,@function
+ppc_ref_start:
+    lis 12,guest_entry@ha
+    addi 12,12,guest_entry@l
+    mtctr 12
+    bctrl
+    li 0,1
+    sc
+.size ppc_ref_start,.-ppc_ref_start
+.section .note.GNU-stack,"",@progbits
+ASM
+"$as" -a64 -o "$d/reference.o" "$d/reference.s"
+"$ld" -static -e ppc_ref_start "$d/reference.o" "$d/guest.o" -o "$d/reference.elf"
+set +e
+"$qemu" "$d/reference.elf"
+reference=$?
+set -e
+[[ "$reference" == 42 ]]
+echo "Original C floating-point guest: translated result=42 and QEMU PowerPC64 reference exit=42"

@@ -128,6 +128,11 @@ X_MEMORY = {
     149:(8,1,0,0), 181:(8,1,1,0), 341:(4,0,0,1), 373:(4,0,1,1),
 }
 
+FP_X_MEMORY={
+    535:(4,0,0),567:(4,0,1),599:(8,0,0),631:(8,0,1),
+    663:(4,1,0),695:(4,1,1),727:(8,1,0),759:(8,1,1),
+}
+
 def power_mask(bits,first,last):
     # The architectural range can cross bit zero.
     return sum(1<<(bits-1-i) for i in range(bits)
@@ -151,6 +156,38 @@ def translate(pc,w):
             if sign:body+=f'{t}=sign_extend({t},{width*8});'
         if update:body+=f'{a}=ea;'
         return straight(body)
+    def fp_memory(width,store,update,addr,intword=False):
+        if update and not ra:fail('invalid floating update base register')
+        ft=f's->f[{rt}]'
+        body=f'uint64_t ea={addr};'
+        if store:
+            value=f'ppu_f32bits(ppu_f64({ft}))' if width==4 and not intword else ft
+            body+=f'if(ppu_write(s,ea,{width},{value}))return PPU_MEMORY;'
+        else:
+            body+=f'if(ppu_read(s,ea,{width},&{ft}))return PPU_MEMORY;'
+            if width==4:body+=f'{ft}=ppu_fbits(ppu_f32((uint32_t){ft}));'
+        if update:body+=f'{a}=ea;'
+        return straight(body)
+    if 48<=op<=55:
+        return fp_memory(8 if op&2 else 4,bool(op&4),bool(op&1),f'{z}+{u64(signed(imm,16))}')
+    if op==63:
+        xo=(w>>1)&1023; xa=(w>>1)&31; frc=(w>>6)&31
+        ft=f's->f[{rt}]';fa=f's->f[{ra}]';fb=f's->f[{rb}]';fc=f's->f[{frc}]'
+        if rc:fail('floating record and FPSCR modes unsupported')
+        if xa in (18,20,21,25):
+            if (rb if xa==25 else frc):fail('reserved floating arithmetic field')
+            sym={18:'/',20:'-',21:'+',25:'*'}[xa]
+            other=fc if xa==25 else fb
+            return straight(f'{ft}=ppu_fbits(ppu_f64({fa}){sym}ppu_f64({other}));')
+        if xo==0 and not rt&3:
+            return straight(f'ppu_fcmpu(s,{rt>>2},{fa},{fb});')
+        if ra==0 and xo in (12,15,40,72,136,264,846):
+            exp={12:f'ppu_fbits(ppu_f32(ppu_f32bits(ppu_f64({fb}))))',
+                 15:f'ppu_fctiwz(ppu_f64({fb}))',40:f'{fb}^UINT64_C(0x8000000000000000)',
+                 72:fb,136:f'{fb}|UINT64_C(0x8000000000000000)',
+                 264:f'{fb}&UINT64_C(0x7fffffffffffffff)',846:f'ppu_fcfid({fb})'}[xo]
+            return straight(f'{ft}={exp};')
+        fail('unsupported scalar floating opcode')
     if op in (14,15):
         return straight(f'{t}={z}+{u64(signed(imm,16)<<(16 if op==15 else 0))};')
     if op in (8,12,13):
@@ -180,6 +217,10 @@ def translate(pc,w):
     if op==31:
         xo=(w>>1)&1023
         xo9=xo&511
+        if xo in FP_X_MEMORY and not rc:
+            return fp_memory(*FP_X_MEMORY[xo],f'{z}+{b}')
+        if xo==983 and not rc:
+            return fp_memory(4,True,False,f'{z}+{b}',intword=True)
         if xo9 in (266,40,10,8,138,136,202,200,104):
             oe=int(bool(xo&512)); cout=int(xo9 in (10,8,138,136,202,200))
             carry='(unsigned)((s->xer>>29)&1)' if xo9 in (138,136,202,200) else '0'
@@ -324,6 +365,7 @@ def generate(raw, extra_entries=(), symbols=()):
     if any('sign_extend(' in b for b in compiled.values()):out.insert(1,SIGN_EXTEND)
     if any('add_flags(' in b for b in compiled.values()):out.insert(1,ADD_FLAGS)
     if any('rotate64(' in b for b in compiled.values()):out.insert(1,ROTATE64)
+    if any('s->f[' in b for b in compiled.values()):out.insert(1,'#include "ppu_fpu.h"')
     return '\n'.join(out)
 
 def main():

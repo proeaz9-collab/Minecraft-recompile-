@@ -100,7 +100,7 @@ class PpuTests(unittest.TestCase):
         words=[d(15,4,0,2),d(14,5,0,8),d(14,3,0,-7),
                xo(3,4,5,181),d(14,5,0,6),xo(3,4,5,375),BLR]
         self.assertEqual(self.run_guest(fixture(words)),(0,2**64-7))
-        for instr in (d(33,4,4,4),d(63,4,0,0),d(62,2,0,1),0x4c000420):
+        for instr in (d(33,4,4,4),d(63,4,0,1),d(62,2,0,1),0x4c000420):
             with self.subTest(instr=instr),self.assertRaises(InputError):generate(fixture([instr,BLR]))
     def test_cmpd_and_logical_shift_width(self):
         words=[d(14,4,0,-1),d(14,5,0,32),xo(4,3,5,24),BLR]
@@ -146,6 +146,34 @@ class PpuTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError,'section table'):generate(raw[:shoff+70],symbols=['sample'])
         raw[sym+24:sym+28]=bytes.fromhex('ffffffff')
         with self.assertRaisesRegex(InputError,'name offset'):generate(raw,symbols=['sample'])
+    def test_scalar_double_arithmetic_load_store(self):
+        # Original raw encodings plus binary64 fixture, including FRC in fmul.
+        def fx(t,a,b,c,n):return (63<<26)|(t<<21)|(a<<16)|(b<<11)|(c<<6)|(n<<1)
+        words=[d(15,4,0,2),d(50,1,4,0),d(50,2,4,8),fx(3,1,2,0,20),
+               fx(4,3,0,2,25),fx(5,4,2,0,18),fx(6,5,1,0,21),d(54,6,4,16),
+               d(58,3,4,16),BLR]
+        data=struct.pack('>dd',49.25,3.5)
+        exp=struct.unpack('>Q',struct.pack('>d',95.0))[0]
+        self.assertEqual(self.run_guest(fixture(words,data)),(0,exp))
+        self.assertEqual(self.run_guest(fixture([d(15,4,0,3),d(50,1,4,0),BLR]))[0],3)
+
+    def test_fcmpu_unordered_and_toward_zero(self):
+        addr=d(15,4,0,2)
+        load=[addr,d(50,1,4,0),d(50,2,4,8)]
+        cmp_insn=(63<<26)|(1<<16)|(2<<11) # fcmpu cr0,f1,f2
+        self.assertEqual(self.run_guest(fixture(load+[cmp_insn,xo(3,0,0,19),BLR],
+                                                struct.pack('>Qd',0x7ff8000000000001,1.0))),
+                         (0,0x10000000))
+        iwz=(63<<26)|(1<<21)|(1<<11)|(15<<1)
+        instr=[addr,d(50,1,4,0),iwz,d(14,5,0,12),xo(1,4,5,983),d(42,3,4,14),BLR]
+        self.assertEqual(self.run_guest(fixture(instr,struct.pack('>d',-42.8))),
+                         (0,2**64-42))
+        with self.assertRaisesRegex(InputError,'floating record'):
+            generate(fixture([iwz|1,BLR]))
+    def test_fp_single_memory_and_sign_bits(self):
+        insn=[d(15,4,0,2),d(48,1,4,0), (63<<26)|(1<<21)|(1<<11)|(40<<1),
+              d(53,1,4,4),d(32,3,4,0),BLR]
+        self.assertEqual(self.run_guest(fixture(insn,struct.pack('>f',0.0))),(0,0x80000000))
     def test_real_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             elf=Path(tmp)/'demo.elf'; c=Path(tmp)/'demo.c'
