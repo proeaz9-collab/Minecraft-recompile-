@@ -6,8 +6,17 @@ sdk="$(cd "$sdk" && pwd)"
 python3 -B tools/fetch_psl1ght_fixture.py "$sdk"
 d="$(mktemp -d)";trap 'rm -rf "$d"' EXIT
 as="${PPC_AS:-powerpc64-linux-gnu-as}";ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
+case "${HB_GROUP_CASE:-groups}" in
+    groups) source=examples/spu_groups_homebrew.c; probe=examples/spu_groups_probe.c; run_args=() ;;
+    image)
+        source=examples/spu_image_homebrew.c;probe=examples/spu_image_probe.c
+        python3 -B examples/make_spu_prep_fixture.py "$d/worker.elf"
+        run_args=("$d/worker.elf")
+        ;;
+    *) echo 'HB_GROUP_CASE must be groups or image' >&2;exit 2 ;;
+esac
 "${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
-    -fno-stack-protector -fno-pic -Dguest_entry=_initialize -S examples/spu_groups_homebrew.c -o "$d/group.s"
+    -fno-stack-protector -fno-pic -Dguest_entry=_initialize -S "$source" -o "$d/group.s"
 grep -Eq '[[:space:]]sc([[:space:]]|$)' "$d/group.s"
 "$as" -a64 "$d/group.s" -o "$d/group.o"
 for file in crt0 lv2-sprx;do
@@ -20,7 +29,7 @@ done
 sha256sum "$d/group.elf" > "$d/check"
 python3 -B tools/ppu_aot.py "$d/group.elf" --entry-format opd32 -o "$d/group.c"
 "${HB_GROUP_TEST_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I runtime -I runtime/cell \
-    "$d/group.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs}.c examples/spu_groups_probe.c -o "$d/group"
-if [[ -n "${HB_GROUP_TEST_RUNNER:-}" ]];then "$HB_GROUP_TEST_RUNNER" "$d/group";else "$d/group";fi
+    "$d/group.c" runtime/ppu.c runtime/cell/{lv2,ppu_lv2,rofs}.c "$probe" -o "$d/group"
+if [[ -n "${HB_GROUP_TEST_RUNNER:-}" ]];then "$HB_GROUP_TEST_RUNNER"  "$d/group" ${run_args[@]+"${run_args[@]}"};else  "$d/group" ${run_args[@]+"${run_args[@]}"};fi
 sha256sum -c "$d/check"
 if [[ -n "${HB_GROUP_OUTPUT:-}" ]];then cp "$d/group.elf" "$HB_GROUP_OUTPUT";fi

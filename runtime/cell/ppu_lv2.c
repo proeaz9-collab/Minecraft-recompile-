@@ -1,7 +1,9 @@
 #include "ppu_lv2.h"
 #include "lv2.h"
 #include "rofs.h"
+#include "spu_elf_layout.h"
 #include <stdlib.h>
+#include <string.h>
 
 /* Independent, bounded default-container profile. Guest ELFs can already
  * occupy pieces of the virtual arena. Unrelated mappings are never freed. */
@@ -96,6 +98,111 @@ static uint32_t group_attr(PpuState *s,uint64_t ea){
     return 0;
 }
 
+/* Opaque kernel image descriptors from the public LV2 image path.
+ * This profile handles plain, static, test-owned SPU ELF only. */
+enum { IMAGE_SIZE=16, IMAGE_TYPE_KERNEL=1, IMAGE_MAX_BYTES=65536 };
+#define E_NO_EXEC UINT32_C(0x80010007)
+
+static void word_be(uint8_t *out,uint32_t v){
+    out[0]=(uint8_t)(v>>24);out[1]=(uint8_t)(v>>16);out[2]=(uint8_t)(v>>8);out[3]=(uint8_t)v;
+}
+
+static uint32_t image_id(PpuState *s,uint64_t at,uint32_t *id){
+    uint64_t head,tail;
+    if(!at || (at&3) || ppu_read(s,at,8,&head) || ppu_read(s,at+8,8,&tail))return E_FAULT;
+    if((head>>32)!=IMAGE_TYPE_KERNEL || tail)return E_INVALID;
+    *id=(uint32_t)head;return 0;
+}
+
+static uint32_t find_image(PpuState *s,uint64_t desc,PpuSpuImage **out){
+    uint32_t id,err=image_id(s,desc,&id);
+    if(err)return err;
+    for(unsigned i=0;i<PPU_SPU_IMAGES_MAX;i++){
+        PpuSpuImage *image=&s->spu_groups.images[i];
+        if(image->open && image->id==id){*out=image;return 0;}
+    }
+    return E_NO_SUCH;
+}
+
+static void collect_image(PpuSpuImage *im){
+    if(!im->open && !im->refs){free(im->elf);*im=(PpuSpuImage){0};}
+}
+
+static uint32_t spu_image_call(PpuState *s,const CellFs *files){
+    const uint64_t op=s->r[11],desc=s->r[3];
+    PpuSpuImage *im=NULL;
+    if(op==156){
+        if(!desc || (desc&3) || !ppu_writable(s,desc,8) || !ppu_writable(s,desc+8,8))return E_FAULT;
+        const CellAsset *asset=NULL;
+        uint32_t err=cell_fs_view(s,files,s->r[4],&asset);
+        if(err)return err;
+        SpuElfLayout info;
+        if(asset->length>IMAGE_MAX_BYTES || spu_elf_inspect(asset->bytes,asset->length,&info)!=SPU_ELF_OK ||
+           info.notes || !info.public_segments || info.public_segments>32)return E_NO_EXEC;
+        PpuSpuGroups *book=&s->spu_groups;
+        for(unsigned i=0;i<PPU_SPU_IMAGES_MAX;i++)if(!book->images[i].elf){im=&book->images[i];break;}
+        if(!im || book->image_serial==0x00ffffffu)return E_AGAIN;
+        uint8_t *snapshot=malloc(asset->length);
+        if(!snapshot)return E_NO_MEM;
+        memcpy(snapshot,asset->bytes,asset->length);
+        uint32_t serial=book->image_serial+1,id=0x05000000u|serial;
+        uint8_t descriptor[IMAGE_SIZE]={0};
+        word_be(descriptor,IMAGE_TYPE_KERNEL);word_be(descriptor+4,id);
+        if(ppu_store_bytes(s,desc,descriptor,sizeof descriptor)!=PPU_OK){free(snapshot);return E_FAULT;}
+        *im=(PpuSpuImage){.elf=snapshot,.length=(uint32_t)asset->length,.id=id,.entry=info.entry,
+                         .segments=info.public_segments,.open=1};
+        book->image_serial=serial;
+        return 0;
+    }
+    uint32_t err=find_image(s,desc,&im);
+    if(err)return err;
+    if(op==158){im->open=0;collect_image(im);return 0;}
+    uint64_t entry=s->r[4],segments=s->r[5];
+    if((entry|segments)&3 || !entry || !segments || !ppu_writable(s,entry,4) || !ppu_writable(s,segments,4))return E_FAULT;
+    if(entry==segments)return E_INVALID;
+    (void)ppu_write(s,entry,4,im->entry);
+    (void)ppu_write(s,segments,4,im->segments);
+    return 0;
+}
+
+static uint32_t thread_name(PpuState *s,uint64_t at){
+    if(!at)return 0;
+    uint64_t name_and_size,opts;
+    if((at&3) || ppu_read(s,at,8,&name_and_size) || ppu_read(s,at+8,4,&opts))return E_FAULT;
+    const uint32_t name=(uint32_t)(name_and_size>>32),n=(uint32_t)name_and_size;
+    if(opts || n>128)return E_INVALID;
+    if(!n)return 0;
+    if(!name)return E_FAULT;
+    for(unsigned i=0;i<n;i++){
+        uint64_t c;
+        if(ppu_read(s,(uint64_t)name+i,1,&c))return E_FAULT;
+        if(!c)return 0;
+    }
+    return E_INVALID;
+}
+
+static uint32_t spu_thread_prepare(PpuState *s){
+    const uint64_t out=s->r[3],index=s->r[5];
+    PpuSpuGroup *g=spu_group(&s->spu_groups,s->r[4]);
+    if(!g)return E_NO_SUCH;
+    if(index>=g->threads)return E_INVALID;
+    if(g->ready[index].id)return E_BUSY;
+    if(!out || (out&3) || !ppu_writable(s,out,4))return E_FAULT;
+    PpuSpuImage *im=NULL;
+    uint32_t err=find_image(s,s->r[6],&im);
+    if(err)return err;
+    err=thread_name(s,s->r[7]);
+    if(err)return err;
+    uint64_t args=s->r[8];
+    if(!args || (args&7))return E_FAULT;
+    PpuSpuThread record={.id=((uint32_t)(index+1)<<24)|(g->id&0x00ffffffu),
+                        .image=(uint32_t)(im-s->spu_groups.images)+1};
+    for(unsigned i=0;i<4;i++)if(ppu_read(s,args+8*i,8,&record.args[i]))return E_FAULT;
+    if(ppu_write(s,out,4,record.id)!=PPU_OK)return E_FAULT;
+    im->refs++;g->ready[index]=record;
+    return 0;
+}
+
 static uint32_t spu_groups_call(PpuState *s){
     PpuSpuGroups *book=&s->spu_groups;
     uint64_t op=s->r[11],first=s->r[3],second=s->r[4];
@@ -117,12 +224,18 @@ static uint32_t spu_groups_call(PpuState *s){
         const uint32_t serial=book->serial+1,id=0x04000000u|serial;
         if(ppu_write(s,first,4,id)!=PPU_OK)return E_FAULT;
         book->serial=serial;
-        book->slots[free_slot]=(PpuSpuGroup){id,(uint32_t)second,(uint32_t)priority};
+        book->slots[free_slot]=(PpuSpuGroup){.id=id,.threads=(uint32_t)second,.priority=(uint32_t)priority};
         return 0;
     }
     PpuSpuGroup *g=spu_group(book,first);
     if(!g)return E_NO_SUCH;
-    if(op==171){*g=(PpuSpuGroup){0};return 0;}
+    if(op==171){
+        for(unsigned i=0;i<g->threads;i++)if(g->ready[i].image){
+            PpuSpuImage *im=&book->images[g->ready[i].image-1];
+            im->refs--;collect_image(im);
+        }
+        *g=(PpuSpuGroup){0};return 0;
+    }
     if(op==179){
         if(second<16 || second>255)return E_INVALID;
         g->priority=(uint32_t)second;return 0;
@@ -134,6 +247,8 @@ int ppu_lv2_dispatch(PpuState *s, void *context) {
     if(!s)return PPU_STATE;
     uint32_t err;
     switch(s->r[11]) {
+        case 155: case 156: case 158: err=spu_image_call(s,context);break;
+        case 172: err=spu_thread_prepare(s);break;
         case 169: case 170: case 171: case 179: case 180: err=spu_groups_call(s);break;
         case 801: case 802: case 804: err=cell_fs_call(s,context); break;
         case 348: err=allocate(s,s->r[3],s->r[4],s->r[5]); break;

@@ -599,3 +599,29 @@ returning 42. The same ELF passes on x86-64 Linux and AArch64 Linux under
 QEMU. The prior private PPU–SPU data fixture, host/SPU runtime tests and
 45 module tests still pass. Thread creation, image import, group start/join,
 SPURS, Apple execution and Minecraft remain outside this checkpoint.
+
+43. **Local: public SPU image open and thread preparation.**
+The PS3 LV2 image-open, info, and close requests (156, 155 and 158)
+handle the dedicated read-only mount for plain original static SPU ELF.
+The loader and image-preflight now share the same ELF inspector. A kernel
+image descriptor carries a per-process opaque handle. The image owns a
+bounded byte snapshot, reports aligned entry and COPY/BSS segment count,
+and rejects foreign, truncated, absent or unsupported files. No host path
+lookup, encryption, SELF or protected container support is involved.
+
+The public thread-initialize call (172) validates a kernel image, normal
+group/stable unused slot, bounded ordinary thread attributes, and four
+64-bit arguments. It retains the private image bytes even if the caller
+closes the image handle. Group destruction and PPU close release their
+own references. User-mode segment tables, image import from memory,
+thread start/join and general scheduling are not implemented here.
+[Public PSL1GHT sysSpuImageOpen/sysSpuThreadInitialize declarations](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/include/sys/spu.h#L464-L512).
+
+Run HB_GROUP_CASE=image bash examples/test_spu_groups.sh with the pinned
+SDK fixture cache. The same authentic original PPU ELF passed on x86-64
+Linux and emulated ARM64 Linux. Two coexisting contexts own independent
+image bytes; one survives closing the other and a change to the source
+bytes. The ordinary public-group test, previous private PPU/SPU execution,
+SPU loader/CLI, host regression suite and 45 module tests also passed.
+This checkpoint prepares a real original thread but does not execute it
+through the public API. No Apple or Minecraft test was run.

@@ -11,4 +11,6 @@ typedef struct {
 int cell_fs_mount(CellFs *fs,const char *name,const void *bytes,size_t length);
 void cell_fs_close_all(CellFs *fs);
 uint32_t cell_fs_call(PpuState *s,CellFs *fs);
+/* Resolve one guest pathname against mounted original data only (no host filesystem). */
+uint32_t cell_fs_view(PpuState *s,const CellFs *fs,uint64_t path,const CellAsset **result);
 #endif

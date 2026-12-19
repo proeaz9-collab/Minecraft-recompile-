@@ -32,29 +32,38 @@ void cell_fs_close_all(CellFs *fs) {
     if(fs) memset(fs->fd,0,sizeof fs->fd);
 }
 
-static uint32_t open_file(PpuState *s,CellFs *fs) {
+uint32_t cell_fs_view(PpuState *s,const CellFs *fs,uint64_t address,const CellAsset **result){
     char path[PATH_CAP];
-    if(!s->r[3] || s->r[3]>UINT32_MAX || !s->r[5] || !ppu_writable(s,s->r[5],4))return E_FAULT;
-    if(s->r[4])return E_ROFS; /* only O_RDONLY (0) */
-    if(s->r[7] || s->r[8])return E_ARG;
-    for(size_t i=0;;i++) {
+    if(!address || address>UINT32_MAX || !result)return E_FAULT;
+    for(size_t i=0;;i++){
         uint64_t ch;
         if(i==sizeof path)return E_LONG;
-        if(ppu_read(s,s->r[3]+i,1,&ch))return E_FAULT;
+        if(ppu_read(s,address+i,1,&ch))return E_FAULT;
         path[i]=(char)ch;
         if(!ch)break;
     }
-    /* Exact names only: guest input is never passed to a host path function. */
-    for(unsigned a=0;fs && a<fs->count;a++) if(!strcmp(path,fs->assets[a].name)) {
-        for(unsigned k=0;k<CELL_FS_FDS;k++) if(!fs->fd[k].asset) {
-            if(ppu_write(s,s->r[5],4,3+k))return E_FAULT;
-            fs->fd[k].asset=a+1; fs->fd[k].offset=0;
-            return 0;
-        }
-        return E_MFILE;
+    /* Exact mounted names: the guest pathname is never sent to host I/O. */
+    for(unsigned i=0;fs && i<fs->count;i++)if(!strcmp(path,fs->assets[i].name)){
+        *result=&fs->assets[i];return 0;
     }
     return E_NOENT;
 }
+
+static uint32_t open_file(PpuState *s,CellFs *fs) {
+    if(!s->r[3] || s->r[3]>UINT32_MAX || !s->r[5] || !ppu_writable(s,s->r[5],4))return E_FAULT;
+    if(s->r[4])return E_ROFS;
+    if(s->r[7] || s->r[8])return E_ARG;
+    const CellAsset *a=NULL;
+    const uint32_t err=cell_fs_view(s,fs,s->r[3],&a);
+    if(err)return err;
+    for(unsigned k=0;k<CELL_FS_FDS;k++)if(!fs->fd[k].asset){
+        if(ppu_write(s,s->r[5],4,3+k))return E_FAULT;
+        fs->fd[k].asset=(unsigned)(a-fs->assets)+1;fs->fd[k].offset=0;
+        return 0;
+    }
+    return E_MFILE;
+}
+
 uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
     if(s->r[11]==801)return open_file(s,fs);
     if(s->r[11]!=802 && s->r[11]!=804)return E_ARG;
