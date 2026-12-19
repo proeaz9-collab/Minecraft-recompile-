@@ -119,6 +119,30 @@ static void test_vector_selection(void) {
     assert(spu_step(&s)==SPU_CONTINUE);
     for (unsigned lane=0;lane<4;lane++) assert(s.reg[3][lane]==0x5a5a5a5au);
 }
+static void test_shuffle_bytes(void) {
+    static const uint32_t x[4]={0x01020304u,0x05060708u,0x090a0b0cu,0x0d0e0f10u};
+    static const uint32_t y[4]={0x11121314u,0x15161718u,0x191a1b1cu,0x1d1e1f20u};
+    spu_reset(&s);
+    for (unsigned dst=1;dst<=4;dst++) {
+        emit(0,UINT32_C(0xb0008083) | dst<<21); /* shufb $dst,$1,$2,$3 */
+        for (unsigned start=0;start<256;start++) {
+            uint32_t select[4]={0,0,0,0}, want[4]={0,0,0,0};
+            memcpy(s.reg[1],x,sizeof x);
+            memcpy(s.reg[2],y,sizeof y);
+            for (unsigned j=0;j<16;j++) {
+                const unsigned code=(start+17*j)%256;
+                const uint32_t expected=code<128 ? 1+code%32 :
+                    code<192 ? 0 : code<224 ? 255 : 128;
+                select[j/4]=(select[j/4]<<8)|code;
+                want[j/4]=(want[j/4]<<8)|expected;
+            }
+            memcpy(s.reg[3],select,sizeof select);
+            s.pc=0;
+            assert(spu_step(&s)==SPU_CONTINUE && s.pc==4);
+            assert(!memcmp(s.reg[dst],want,sizeof want));
+        }
+    }
+}
 static void test_control(void) {
     spu_reset(&s);
     emit(0,0x40800101u);  /* il $1,2 */
@@ -382,9 +406,10 @@ static void test_user_memory(void) {
 
 int main(void) {
     test_mailbox_program(); test_count_and_fifo(); test_ls(); test_vector(); test_vector_selection();
+    test_shuffle_bytes();
     test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
-    puts("cell: 15 SPU/MFC/LV2/CellPad test groups passed");
+    puts("cell: 16 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

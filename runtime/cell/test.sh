@@ -41,3 +41,10 @@ diff -u "$tmp/selection-expected" "$tmp/selection-report"
 if run "$tmp/spu-run" "$tmp/selection.elf" 10 > "$tmp/selection-short" 2> "$tmp/selection-short-log"; then exit 1; fi
 grep -q 'instruction budget exhausted' "$tmp/selection-short-log"
 echo 'spu-run: original SPU byte masks, two aliased selections and instruction budget verified'
+python3 -B ../../examples/make_spu_shuffle_fixture.py "$tmp/shuffle.elf"
+run "$tmp/spu-run" "$tmp/shuffle.elf" 9 > "$tmp/shuffle-report"
+printf 'mailbox: 0x2001ff80\nmailbox: 0x2020ff80\nstopped: 0x0102\n' > "$tmp/shuffle-expected"
+diff -u "$tmp/shuffle-expected" "$tmp/shuffle-report"
+if run "$tmp/spu-run" "$tmp/shuffle.elf" 8 > "$tmp/shuffle-short" 2> "$tmp/shuffle-short-log"; then exit 1; fi
+grep -q 'instruction budget exhausted' "$tmp/shuffle-short-log"
+echo 'spu-run: original SPU shuffle handles both sources, fill bytes and destination aliasing'

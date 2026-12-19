@@ -24,6 +24,26 @@ static uint32_t sx(uint32_t i, unsigned bits) {
 static void scalar(uint32_t dst[4], uint32_t x) {
     dst[0] = x; dst[1] = dst[2] = dst[3] = 0;
 }
+static uint32_t reg_byte(const uint32_t reg[4], unsigned index) {
+    return (reg[index / 4u] >> (24u - 8u * (index % 4u))) & 255u;
+}
+static void shuffle_bytes(uint32_t dst[4], const uint32_t left[4],
+                          const uint32_t right[4], const uint32_t select[4]) {
+    uint32_t result[4] = {0,0,0,0};
+    for (unsigned index = 0; index < 16; index++) {
+        const uint32_t op = reg_byte(select,index);
+        uint32_t value;
+        switch (op >> 5) {
+            case 4: case 5: value = 0; break;
+            case 6: value = 255; break;
+            case 7: value = 128; break;
+            default: value = reg_byte(op & 16u ? right : left,op & 15u); break;
+        }
+        result[index / 4u] = (result[index / 4u] << 8) | value;
+    }
+    /* Unlike selb, an output byte can need input from any other word. */
+    memcpy(dst,result,sizeof result);
+}
 static SpuResult mfc_transfer(Spu *s, uint32_t cmd) {
     SpuMfc *m = &s->mfc;
     const bool put = cmd == MFC_PUT;
@@ -167,6 +187,10 @@ SpuResult spu_step(Spu *s) {
             const uint32_t select = s->reg[t][k];
             s->reg[dst][k] = (s->reg[a][k] & ~select) | (s->reg[b][k] & select);
         }
+    } else if ((w >> 28) == 11) {
+        /* shufb: four registers, with the destination above RB. */
+        const unsigned dst = (w >> 21) & 127u;
+        shuffle_bytes(s->reg[dst],s->reg[a],s->reg[b],s->reg[t]);
     } else if ((op & ~7u) == 0xe0) {
         for (k = 0; k < 4; k++) s->reg[t][k] = s->reg[a][k] + i10;
     } else if ((op & ~7u) == 0x1a0 || (op & ~7u) == 0x120) {

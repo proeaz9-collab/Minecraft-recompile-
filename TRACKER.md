@@ -735,3 +735,14 @@ pp. 55 and 115.
 words, every destination alias, a partial-byte mask, and an original ELF
 which emits two exact mailbox words before STOP. A short budget still
 prevents STOP. No Apple or Minecraft execution is claimed.
+
+50. **Local: four-register SPU byte shuffle.**
+`shufb` takes each output byte from the concatenated RA/RB inputs or
+inserts a constant (0x00, 0xff or 0x80), following the control byte in
+RC and the [IBM SPU ISA 1.2, p. 116](https://moss.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf).
+The implementation commits the result after all reads, including when
+the destination aliases an input. The Cell suite checks every control
+byte in each of the 16 positions under all three destination aliases
+and a separate destination. It also runs an original SPU ELF with two
+successive shuffles and checks two mailbox words and budget exhaustion.
+This checkpoint does not establish Apple or Minecraft execution.
