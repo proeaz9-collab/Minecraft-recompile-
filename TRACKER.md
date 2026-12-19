@@ -674,3 +674,24 @@ member's work and preserve the PPU reservation. The same original
 PPC64 ELF passes on x86-64 Linux and AArch64 Linux under QEMU. Previous
 start/image/diagnostic jobs, the host/SPU checks and 45 unit tests passed.
 No Apple execution or Minecraft frame is claimed.
+
+46. **Local: public SPU + DMA changes actual public GCM output.**
+One original PPC64 ELF loads a mounted four-color asset, prepares two SPU
+threads via the standard image/group syscalls, and submits the textured
+triangles and display flip through public GCM imports. Run one SPU thread
+per row: both write back into a pitched main-IO texture, adding different
+color deltas. After initial palette loading the PPU reads back for checks
+only; it never copies either encounter's SPU output into the texture.
+The existing RSX software sampler reads the new bytes directly and the
+guest publicly flips the resulting local framebuffer.
+
+Checked the exact 432 visible pixels across three 16×9 frames (before,
+after first run, after second run). Each transition changes all and only
+the 32 intended pixels; pitch guards, public imports, SPU/RSX counters and
+cleanup agree. Missing/short palette and missing/truncated worker produce
+no frame. Both original ELFs and all native and emulated ARM64 Linux PPM
+outputs match byte for byte. The earlier public DMA checks and 45 unit
+tests also passed. Use examples/test_psl1ght.sh and optional
+HB_SPU_TEXTURE_OUTPUT / HB_SPU_TEXTURE_FRAMES. This is genuine original
+guest output through the Linux software-renderer bridge, not a Metal or
+iPhone screenshot and not Minecraft.

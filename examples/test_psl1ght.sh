@@ -105,3 +105,19 @@ sha256sum -c unchanged
     "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear,HostSurface}.c "$root/examples/psl1ght_marker_probe.c" -lm -o marker
 if [[ -n "${HB_MARKER_TEST_RUNNER:-}" ]];then "$HB_MARKER_TEST_RUNNER" ./marker;else ./marker;fi
 if [[ -n "${HB_MARKER_OUTPUT:-}" ]];then cp marker.elf "$HB_MARKER_OUTPUT";fi
+
+# Public SPU group / DMA -> main-IO texture -> RSX draw -> public scanout.
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+    -fno-stack-protector -fno-pic -S "$root/examples/psl1ght_spu_texture_guest.c" -o spu_texture.s
+"$as" -a64 spu_texture.s -o spu_texture.o
+"$ld" --gc-sections -m elf64ppc -T "$sdk/ppu/crt/lv2.ld" crt0.o spu_texture.o stubs.o gcm.o meta.o -o spu_texture.elf
+./postlink spu_texture.elf
+python3 -B "$root/examples/make_spu_texture_fixture.py" texture_worker.elf
+sha256sum spu_texture.elf texture_worker.elf > unchanged
+python3 -B "$root/tools/ppu_aot.py" spu_texture.elf --entry-format opd32 --bind-homebrew -o spu_texture.c
+sha256sum -c unchanged
+"${HB_SPU_TEXTURE_CC:-${CC:-cc}}" -std=c11 -pedantic -Wall -Wextra -Werror -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" \
+    spu_texture.c "$root/runtime/ppu.c" "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \
+    "$root/ios/"{GuestBridge,RSXQueue,RSXArrays,RSXScene,RSXClear}.c "$root/examples/psl1ght_spu_texture_probe.c" -lm -o spu_texture
+if [[ -n "${HB_SPU_TEXTURE_RUNNER:-}" ]];then "$HB_SPU_TEXTURE_RUNNER" ./spu_texture texture_worker.elf;else ./spu_texture texture_worker.elf;fi
+if [[ -n "${HB_SPU_TEXTURE_OUTPUT:-}" ]];then cp spu_texture.elf texture_worker.elf "$HB_SPU_TEXTURE_OUTPUT/";fi
