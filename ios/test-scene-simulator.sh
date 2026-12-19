@@ -97,25 +97,19 @@ if [[ -n "${HB_SCANOUT_ELF:-}" ]]; then
     data_dir="$(xcrun simctl get_app_container "$device" "$bundle" data)"
     launch="$(xcrun simctl launch "$device" "$bundle" --hb-scene-sequence --hb-scanout-test)"
     scan_pid="${launch##*: }"; [[ "$scan_pid" =~ ^[0-9]+$ ]]
-    for id in 2 5; do
-        if [[ "$id" == 5 ]]; then touch "$data_dir/tmp/hb-scene-pan-right";fi
+    for flip in 1 2 3 4 5 6 7 8; do
+        if ((flip>1));then touch "$data_dir/tmp/hb-scanout-step-$flip";fi
         ok=false
         for attempt in 1 2 3 4 5; do
-            sleep 2; xcrun simctl io "$device" screenshot "$out/scanout-$id.png"
-            if "${HB_VERIFY_PYTHON:-python3}" ios/verify_scanout_screenshot.py "$out/scanout-$id.png" "$id";then ok=true;break;fi
+            sleep 2; xcrun simctl io "$device" screenshot "$out/scanout-flip-$flip.png"
+            if "${HB_VERIFY_PYTHON:-python3}" ios/verify_scanout_screenshot.py "$out/scanout-flip-$flip.png" --flip "$flip";then ok=true;break;fi
         done
         "$ok"
+        if ((flip>1));then cp "$data_dir/tmp/hb-scanout-proof-$flip.json" "$out/scanout-proof-$flip.json";fi
     done
-    cp "$data_dir/tmp/hb-scene-proof.json" "$out/scanout-sequence.json"
-    python3 - "$out/scanout-sequence.json" "$scan_pid" "$HB_SCANOUT_ELF" <<'CHECK_SCANOUT'
-import hashlib,json,sys
-path=sys.argv[1];p=json.load(open(path))
-assert p['app_pid']==int(sys.argv[2]) and p['left_guest_frame']==1 and p['display_flips']==2,p
-assert (p['first_display_id'],p['display_id'],p['display_pitch'])==(2,5,128) and p['public_gcm'] and p['scanout_valid'],p
-assert p['queue_drains']==p['indices_fetched']==0,p
-p['original_elf_sha256']=hashlib.sha256(open(sys.argv[3],'rb').read()).hexdigest()
-with open(path,'w') as f:json.dump(p,f)
-print('Actual guest local scanout proof:',p)
-CHECK_SCANOUT
-    printf '%s\n' 'Verified two public flips and changed pixels from a third, independently linked original guest.' >> "$out/render-result.txt"
+    # Keep the original screenshot paths for external links to the two initial buffers.
+    cp "$out/scanout-flip-1.png" "$out/scanout-2.png"
+    cp "$out/scanout-flip-2.png" "$out/scanout-5.png"
+    python3 ios/check_scanout_sequence.py "$out" "$scan_pid" "$HB_SCANOUT_ELF"
+    printf '%s\n' 'Verified eight public flips in one process, including two-pass local render-to-texture and a one-pixel change.' >> "$out/render-result.txt"
 fi

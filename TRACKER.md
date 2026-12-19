@@ -421,3 +421,20 @@ HB_RUNNER=<runner> HB_SCANOUT_PPM=<final.ppm> bash
 examples/test_scanout_target.sh /absolute/path/scanout.elf`.
 Omit HB_RUNNER to run natively. This test does not require an Apple SDK
 and is not an iOS Simulator, device, IPA, or Metal execution.
+
+33. **Local-only: verify the complete eight-flip sequence, not just its last
+buffer.** Set `HB_SCANOUT_FRAMES` to a pre-existing output directory when
+running `examples/test_scanout_target.sh` to save every guest-produced PPM
+and its actual queue counters. The revised iOS Simulator harness holds the
+current guest buffer until the next numbered marker. It checks 576 interior
+samples per screenshot and per-flip PID, display and queue counters from
+one run, including the very small change between the last two flips.
+
+On x86-64 Linux and emulated AArch64 Linux, all eight independently
+captured PPMs matched between hosts. `python3 -B
+examples/check_scanout_capture.py /path/to/frames` verified every raw texel,
+4,608 sampled pixels in **synthetic screenshot layouts**, real queue counters
+and rejection of stale frames, stale counters and wrong execution-environment
+labels. The raw last frame differs from the previous one at (7,3) only.
+The iOS harness is prepared and its shell syntax was checked; these are
+not actual screenshots of an iPhone Simulator, which needs macOS/Xcode.

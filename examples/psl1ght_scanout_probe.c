@@ -2,6 +2,8 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <inttypes.h>
+#include <unistd.h>
 static uint32_t expected_texel(unsigned col,unsigned row){
     return UINT32_C(0xff000000)|((48+48*col)<<16)|((48+48*row)<<8)|(16+7*col+14*row);
 }
@@ -17,8 +19,41 @@ static uint32_t first_pass(unsigned frame,unsigned x,unsigned y){
     if(frame==7 && x==5 && y==3)want=0xff12ca88;
     return want;
 }
+/* Optional actual guest output. Input to comparisons, never to rendering. */
+static void dump(const char *path,const HBScanout *image){
+    assert(image->valid);FILE *out=fopen(path,"wb");assert(out);
+    assert(fprintf(out,"P6\n%d %d\n255\n",HB_SCAN_W,HB_SCAN_H)>0);
+    for(unsigned i=0;i<HB_SCAN_W*HB_SCAN_H;i++){
+        uint32_t v=image->argb[i];
+        assert(fputc((int)((v>>16)&255),out)!=EOF);
+        assert(fputc((int)((v>>8)&255),out)!=EOF);
+        assert(fputc((int)(v&255),out)!=EOF);
+    }
+    assert(fclose(out)==0);
+}
+/* Linux probe diagnostics, separate from similarly shaped iOS simulator proof.
+ * These values come from the *running* guest, not the expected oracle. */
+static void dump_queue(const char *path,const HBRSXQueue *q,const HBScanout *img,
+                       uint64_t first_frame,uint8_t first_id){
+    FILE *f=fopen(path,"w");assert(f && img->id<8);
+    int rc=fprintf(f,
+        "{\"execution_environment\":\"linux-host-probe\",\"app_pid\":%ld,"
+        "\"left_guest_frame\":%" PRIu64 ",\"display_flips\":%" PRIu64 ","
+        "\"display_id\":%u,\"first_display_id\":%u,\"display_pitch\":%u,"
+        "\"public_gcm\":%s,\"scanout_valid\":%s,\"queue_drains\":%" PRIu64 ","
+        "\"queue_get\":%u,\"indices_fetched\":%" PRIu64 ",\"surface_clears\":%" PRIu64 ","
+        "\"clear_pixels\":%" PRIu64 ",\"surface_triangles\":%" PRIu64 ","
+        "\"surface_fragments\":%" PRIu64 ",\"texture_draws\":%" PRIu64 ","
+        "\"texture_samples\":%" PRIu64 ",\"local_texture_draws\":%" PRIu64 "}\n",
+        (long)getpid(),first_frame,q->flips,(unsigned)img->id,(unsigned)first_id,q->slots[img->id].pitch,
+        q->gcm?"true":"false",img->valid?"true":"false",q->drains,q->get,q->indices_fetched,
+        q->surface_clears,q->surface_clear_pixels,q->surface_triangles,q->surface_fragments,
+        q->texture_draws,q->texture_samples,q->local_texture_draws);
+    assert(rc>0 && fclose(f)==0);
+}
 int main(void){
-    HBGuestMachine m={0};HBGuestEffects e={0};uint64_t ret=99;
+    const char *dir=getenv("HB_SCANOUT_FRAMES"),*final=getenv("HB_SCANOUT_PPM");
+    HBGuestMachine m={0};HBGuestEffects e={0};uint64_t ret=99,first_frame=0;uint8_t first_id=0;
     for(unsigned frame=0;frame<8;frame++){
         int rc=hb_machine_frame(&m,10000,0,&ret,&e);
         if(rc || !e.scanout.valid)fprintf(stderr,"frame=%u rc=%d r3=%llu\n",frame,rc,(unsigned long long)ret);
@@ -38,21 +73,16 @@ int main(void){
                 want=first_pass(frame,19-2*x,2*y-3);
             assert(e.scanout.argb[y*16+x]==want);
         }
-    }
-    /* Optional reproducible evidence from the actual translated guest output,
-     * never used as a renderer input. */
-    const char *dest=getenv("HB_SCANOUT_PPM");
-    if(dest && *dest){
-        FILE *out=fopen(dest,"wb");assert(out);
-        assert(fprintf(out,"P6\n%d %d\n255\n",HB_SCAN_W,HB_SCAN_H)>0);
-        for(unsigned i=0;i<HB_SCAN_W*HB_SCAN_H;i++){
-            uint32_t v=e.scanout.argb[i];
-            assert(fputc((int)((v>>16)&255),out)!=EOF);
-            assert(fputc((int)((v>>8)&255),out)!=EOF);
-            assert(fputc((int)(v&255),out)!=EOF);
+        if(!frame){first_frame=m.queue.flips;first_id=e.scanout.id;}
+        if(dir && *dir){
+            char path[4096];int n=snprintf(path,sizeof path,"%s/flip-%u.ppm",dir,frame+1);
+            assert(n>0 && (size_t)n<sizeof path);dump(path,&e.scanout);
+            n=snprintf(path,sizeof path,"%s/scanout-proof-%u.json",dir,frame+1);
+            assert(n>0 && (size_t)n<sizeof path);
+            dump_queue(path,&m.queue,&e.scanout,first_frame,first_id);
         }
-        assert(fclose(out)==0);
     }
+    if(final && *final)dump(final,&e.scanout);
     assert(hb_machine_frame(&m,5000,0,&ret,&e)==PPU_OK && ret==42 && !e.scanout.valid && !m.guest.opened);
     hb_machine_reset(&m);puts("Upstream GCM display: all 1152 pixels over eight public flips, including two local render-to-texture passes and a one-pixel GPU update, verified.");
 }

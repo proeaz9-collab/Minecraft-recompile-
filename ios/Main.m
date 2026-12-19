@@ -157,7 +157,7 @@
         [self runGuestActivated:NO];
         _sequenceLeft=_isScanoutProbe ? _machine.queue.flips : _result;
         _firstDisplayID=_scanout.id;
-        _sceneMarker=[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-pan-right"];
+        _sceneMarker=[NSTemporaryDirectory() stringByAppendingPathComponent:(_isScanoutProbe ? @"hb-scanout-step-2" : @"hb-scene-pan-right")];
     }
     if ([args containsObject:@"--hb-scene-left"] || [args containsObject:@"--hb-scene-right"]) {
         hb_touch(&_pointer,[args containsObject:@"--hb-scene-right"]?.95f:.05f,.5f);
@@ -197,8 +197,8 @@
 }
 - (void)runGuestActivated:(BOOL)activated {
 #if TARGET_OS_SIMULATOR
-    /* The screenshot harness holds the yielded FIRST real guest buffer until
-     * requested, then allows exactly one public flip to complete. */
+    /* Hold the actual current guest buffer until its numbered marker exists.
+     * Each marker advances at most one public flip in this process. */
     if(_isScanoutProbe && _scanout.valid && !_advanceScanout)return;
 #endif
     uint32_t input=hb_guest_input(_pointer.x,_pointer.y,activated);
@@ -272,16 +272,28 @@
     _advanceScanout=NO;
     if (verifyPan) {
         _sceneMarker=nil;
-        NSDictionary *proof=@{@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
+        NSString *proofName=@"hb-scene-proof.json";
+        if(_isScanoutProbe){
+            unsigned long long flips=(unsigned long long)_machine.queue.flips;
+            proofName=[NSString stringWithFormat:@"hb-scanout-proof-%llu.json",flips];
+            if(flips>=2 && flips<8 && _scanout.valid)
+                _sceneMarker=[NSTemporaryDirectory() stringByAppendingPathComponent:
+                    [NSString stringWithFormat:@"hb-scanout-step-%llu",flips+1]];
+        }
+        NSDictionary *proof=@{@"execution_environment":@"iOS Simulator",@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
                               @"queue_drains":@(_machine.queue.drains),@"queue_wraps":@(_machine.queue.wraps),
                               @"array_frames":@(_machine.queue.array_frames),@"vertices_fetched":@(_machine.queue.vertices_fetched),
                               @"indexed_frames":@(_machine.queue.indexed_frames),@"indices_fetched":@(_machine.queue.indices_fetched),
                               @"first_display_id":@(_firstDisplayID),@"display_id":@(_scanout.id),
                               @"display_flips":@(_machine.queue.flips),@"scanout_valid":@(_scanout.valid),
                               @"display_pitch":@(_machine.queue.slots[_scanout.id].pitch),
+                              @"surface_clears":@(_machine.queue.surface_clears),@"clear_pixels":@(_machine.queue.surface_clear_pixels),
+                              @"surface_triangles":@(_machine.queue.surface_triangles),@"surface_fragments":@(_machine.queue.surface_fragments),
+                              @"texture_draws":@(_machine.queue.texture_draws),@"local_texture_draws":@(_machine.queue.local_texture_draws),
+                              @"texture_samples":@(_machine.queue.texture_samples),
                               @"public_gcm":@(_machine.queue.gcm),@"queue_get":@(_machine.queue.get),@"app_pid":@(NSProcessInfo.processInfo.processIdentifier)};
         NSData *data=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
-        [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-proof.json"] atomically:YES];
+        [data writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:proofName] atomically:YES];
     }
 #endif
     id<CAMetalDrawable> drawable=view.currentDrawable;
