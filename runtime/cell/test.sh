@@ -48,3 +48,11 @@ diff -u "$tmp/shuffle-expected" "$tmp/shuffle-report"
 if run "$tmp/spu-run" "$tmp/shuffle.elf" 8 > "$tmp/shuffle-short" 2> "$tmp/shuffle-short-log"; then exit 1; fi
 grep -q 'instruction budget exhausted' "$tmp/shuffle-short-log"
 echo 'spu-run: original SPU shuffle handles both sources, fill bytes and destination aliasing'
+python3 -B ../../examples/make_spu_insert_fixture.py "$tmp/insert.elf"
+run "$tmp/spu-run" "$tmp/insert.elf" 48 > "$tmp/insert-report"
+printf 'mailbox: 0x%s\n' 11a43344 5566a3a4 99aabbcc a1a2a3a4 11223344 55667788 a1a2a3a4 b1b2b3b4 > "$tmp/insert-expected"
+printf 'stopped: 0x0102\n' >> "$tmp/insert-expected"
+diff -u "$tmp/insert-expected" "$tmp/insert-report"
+if run "$tmp/spu-run" "$tmp/insert.elf" 47 > "$tmp/insert-short" 2> "$tmp/insert-short-log"; then exit 1; fi
+grep -q 'instruction budget exhausted' "$tmp/insert-short-log"
+echo 'spu-run: original SPU code inserts bytes in local memory and preserves neighbors'

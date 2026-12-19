@@ -746,3 +746,15 @@ byte in each of the 16 positions under all three destination aliases
 and a separate destination. It also runs an original SPU ELF with two
 successive shuffles and checks two mailbox words and budget exhaustion.
 This checkpoint does not establish Apple or Minecraft execution.
+
+51. **Local: generate controls for ordinary SPU scalar stores.**
+The eight displacement/indexed insertion instructions generate shufb
+controls for a byte, halfword, word or doubleword in a local quadword.
+They align the position within the 16-byte container and do not access
+memory themselves. See [IBM SPU ISA 1.2, pp. 40–47 and Appendix B](https://moss.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf).
+An original SPU ELF exercises read/modify/write sequences, including an
+unaligned indexed operand and a negative displacement. The runner checks
+all eight resulting mailbox words, including the unchanged neighboring
+bytes. The Cell suite also tests each form across every encoded offset,
+with address wrap and register aliasing. Apple and Minecraft execution
+remain unverified.

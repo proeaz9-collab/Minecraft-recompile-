@@ -143,6 +143,31 @@ static void test_shuffle_bytes(void) {
         }
     }
 }
+static void test_insertion_controls(void) {
+    static const unsigned widths[]={1,2,4,8}, sources[]={3,2,0,0};
+    static const uint32_t bases[]={0,0xfedcba9fu,UINT32_MAX};
+    spu_reset(&s);
+    for (unsigned form=0;form<2;form++)
+    for (unsigned size=0;size<4;size++)
+    for (unsigned base=0;base<sizeof bases/sizeof *bases;base++)
+    for (unsigned dst=2;dst<=4;dst++)
+    for (unsigned operand=0;operand<128;operand++) {
+        uint8_t bytes[16];
+        s.reg[2][0]=bases[base]; s.reg[2][1]=0x11223344u;
+        s.reg[3][0]=UINT32_C(0x80000000)+operand; s.reg[3][1]=0xdeadbeefu;
+        const uint32_t offset=form && operand>=64 ? (uint32_t)((int)operand-128) : operand;
+        const unsigned width=widths[size];
+        const unsigned slot=((bases[base]+offset)%16/width)*width;
+        for (unsigned i=0;i<16;i++) bytes[i]=(uint8_t)(0x10+i);
+        for (unsigned i=0;i<width;i++) bytes[slot+i]=(uint8_t)(sources[size]+i);
+        s.pc=0;
+        emit(0,rr((form ? 0x1f4 : 0x1d4)+size,dst,2,form ? operand : 3));
+        assert(spu_step(&s)==SPU_CONTINUE && s.pc==4);
+        for (unsigned k=0;k<4;k++)
+            assert(s.reg[dst][k]==((uint32_t)bytes[k*4]<<24 | (uint32_t)bytes[k*4+1]<<16 |
+                                   (uint32_t)bytes[k*4+2]<<8 | bytes[k*4+3]));
+    }
+}
 static void test_control(void) {
     spu_reset(&s);
     emit(0,0x40800101u);  /* il $1,2 */
@@ -407,9 +432,10 @@ static void test_user_memory(void) {
 int main(void) {
     test_mailbox_program(); test_count_and_fifo(); test_ls(); test_vector(); test_vector_selection();
     test_shuffle_bytes();
+    test_insertion_controls();
     test_control(); test_subroutine_edges(); test_lv2(); test_user_memory(); test_pad();
     test_dma_round_trip();
     test_dma_invalidates_ppu_reservation(); test_dma_rejects(); test_dma_high(); test_dma_tag_channels();
-    puts("cell: 16 SPU/MFC/LV2/CellPad test groups passed");
+    puts("cell: 17 SPU/MFC/LV2/CellPad test groups passed");
     return 0;
 }

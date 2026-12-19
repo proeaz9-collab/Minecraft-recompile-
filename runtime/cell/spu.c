@@ -44,6 +44,20 @@ static void shuffle_bytes(uint32_t dst[4], const uint32_t left[4],
     /* Unlike selb, an output byte can need input from any other word. */
     memcpy(dst,result,sizeof result);
 }
+static void insertion_control(uint32_t dst[4], uint32_t address, unsigned width) {
+    const unsigned first = address & (16u - width);
+    const unsigned value_first = width < 4u ? 4u - width : 0u;
+    for (unsigned k = 0; k < 4; k++) {
+        uint32_t word = 0;
+        for (unsigned j = 0; j < 4; j++) {
+            const unsigned index = 4u * k + j;
+            const unsigned control = index >= first && index < first + width
+                ? value_first + index - first : 16u + index;
+            word = (word << 8) | control;
+        }
+        dst[k] = word;
+    }
+}
 static SpuResult mfc_transfer(Spu *s, uint32_t cmd) {
     SpuMfc *m = &s->mfc;
     const bool put = cmd == MFC_PUT;
@@ -191,6 +205,11 @@ SpuResult spu_step(Spu *s) {
         /* shufb: four registers, with the destination above RB. */
         const unsigned dst = (w >> 21) & 127u;
         shuffle_bytes(s->reg[dst],s->reg[a],s->reg[b],s->reg[t]);
+    } else if ((op & ~3u) == 0x1d4 || (op & ~3u) == 0x1f4) {
+        /* cbx/chx/cwx/cdx and cbd/chd/cwd/cdd form shufb controls only. */
+        const uint32_t addr = s->reg[a][0] +
+            ((op & 0x20u) ? sx(b,7) : s->reg[b][0]);
+        insertion_control(s->reg[t],addr,1u << (op & 3u));
     } else if ((op & ~7u) == 0xe0) {
         for (k = 0; k < 4; k++) s->reg[t][k] = s->reg[a][k] + i10;
     } else if ((op & ~7u) == 0x1a0 || (op & ~7u) == 0x120) {
