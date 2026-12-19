@@ -34,3 +34,10 @@ diff -u "$tmp/links-expected" "$tmp/links-report"
 if run "$tmp/spu-run" "$tmp/links.elf" 12 > "$tmp/links-short" 2> "$tmp/links-short-log"; then exit 1; fi
 grep -q 'instruction budget exhausted' "$tmp/links-short-log"
 echo 'spu-run: nested relative, absolute and indirect calls, all link words and instruction budget verified'
+python3 -B ../../examples/make_spu_selection_fixture.py "$tmp/selection.elf"
+run "$tmp/spu-run" "$tmp/selection.elf" 11 > "$tmp/selection-report"
+printf 'mailbox: 0xa1223344\nmailbox: 0x11b233d4\nstopped: 0x0102\n' > "$tmp/selection-expected"
+diff -u "$tmp/selection-expected" "$tmp/selection-report"
+if run "$tmp/spu-run" "$tmp/selection.elf" 10 > "$tmp/selection-short" 2> "$tmp/selection-short-log"; then exit 1; fi
+grep -q 'instruction budget exhausted' "$tmp/selection-short-log"
+echo 'spu-run: original SPU byte masks, two aliased selections and instruction budget verified'

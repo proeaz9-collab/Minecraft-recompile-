@@ -723,3 +723,15 @@ original SPU ELF through the standalone runner. The ELF returns across
 three nested relative, absolute and indirect calls, reporting 42 and all
 three expected return addresses. A short instruction budget must still
 stop it before exit. This does not implement SPU interrupts or firmware.
+
+49. **Local: byte masks and bit selection in the SPU interpreter.**
+The `fsmbi` instruction expands each immediate bit into an all-zero or
+all-one byte, in guest byte order. The four-register `selb` instruction
+chooses each bit from RA (clear mask bit) or RB (set mask bit), even when
+RT aliases a source. See [IBM SPU ISA 1.2](https://moss.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf),
+pp. 55 and 115.
+
+`runtime/cell/test.sh` covers all 16 one-hot byte masks across the four
+words, every destination alias, a partial-byte mask, and an original ELF
+which emits two exact mailbox words before STOP. A short budget still
+prevents STOP. No Apple or Minecraft execution is claimed.

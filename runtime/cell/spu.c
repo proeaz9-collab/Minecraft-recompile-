@@ -151,6 +151,22 @@ SpuResult spu_step(Spu *s) {
             else if ((op & ~3u) == 0x208) s->reg[t][k] = i16 << 16;
             else s->reg[t][k] |= i16;
         }
+    } else if ((op & ~3u) == 0x194) {
+        /* fsmbi: immediate bit 15 controls byte 0 of the preferred word. */
+        for (k = 0; k < 4; k++) {
+            uint32_t word = 0;
+            for (unsigned j = 0; j < 4; j++) {
+                word = (word << 8) | ((i16 >> (15u - 4u * k - j)) & 1u ? 255u : 0u);
+            }
+            s->reg[t][k] = word;
+        }
+    } else if ((w >> 28) == 8) {
+        /* selb has a distinct four-register format, with RT above RB. */
+        const unsigned dst = (w >> 21) & 127u;
+        for (k = 0; k < 4; k++) {
+            const uint32_t select = s->reg[t][k];
+            s->reg[dst][k] = (s->reg[a][k] & ~select) | (s->reg[b][k] & select);
+        }
     } else if ((op & ~7u) == 0xe0) {
         for (k = 0; k < 4; k++) s->reg[t][k] = s->reg[a][k] + i10;
     } else if ((op & ~7u) == 0x1a0 || (op & ~7u) == 0x120) {
