@@ -37,11 +37,21 @@ static uint8_t *locate(PpuState *s,uint64_t ea,unsigned n,unsigned access) {
   if(n!=1&&n!=2&&n!=4&&n!=8)return NULL;
   return locate_range(s,ea,n,access);
 }
+static uint32_t load_be32(const uint8_t *p) {
+  return (uint32_t)p[0]<<24 | (uint32_t)p[1]<<16 | (uint32_t)p[2]<<8 | p[3];
+}
 int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
-  uint8_t *p=locate(s,ea,n,PPU_R); if(!p||!out)return PPU_MEMORY;
-  uint64_t v=0;
-  for(unsigned i=0;i<n;i++) v=(v<<8)|p[i];
-  *out=v; return PPU_OK;
+  const uint8_t *p=locate(s,ea,n,PPU_R); if(!p||!out)return PPU_MEMORY;
+  /* Fixed widths let host compilers fold the big-endian byte loads into a
+   * native load + byte reverse. Byte access also permits unaligned guests. */
+  switch(n){
+    case 1:*out=p[0];break;
+    case 2:*out=(uint32_t)p[0]<<8 | p[1];break;
+    case 4:*out=load_be32(p);break;
+    case 8:*out=(uint64_t)load_be32(p)<<32 | load_be32(p+4);break;
+    default:return PPU_MEMORY;
+  }
+  return PPU_OK;
 }
 int ppu_load_bytes(PpuState *s,uint64_t address,void *dst,size_t n) {
   const uint8_t *p=locate_range(s,address,n,PPU_R);

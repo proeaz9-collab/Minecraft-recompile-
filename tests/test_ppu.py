@@ -451,6 +451,44 @@ class PpuTests(unittest.TestCase):
             failed=subprocess.run(sub,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
             self.assertNotEqual(failed.returncode,0);self.assertEqual(c.read_bytes(),before)
 class CellIntegration(unittest.TestCase):
+    def test_scalar_read_widths_unaligned_and_region_end(self):
+        host=r"""
+#include "ppu.h"
+#include <assert.h>
+int main(void){
+    PpuState s={0};
+    const uint8_t data[]={0x2a,0xff,0x09,0x81,0x34,0x00,0x5a,0xe3,0xd7};
+    assert(ppu_map(&s,0x1000,sizeof data,PPU_R,data,sizeof data)==PPU_OK);
+    assert(ppu_map(&s,0x1009,sizeof data,PPU_R,data,sizeof data)==PPU_OK);
+    assert(ppu_map(&s,0x2000,sizeof data,PPU_W,data,sizeof data)==PPU_OK);
+    assert(ppu_map(&s,0xffffffff,1,PPU_R,data,1)==PPU_OK);
+    const unsigned sizes[]={1,2,4,8};
+    for (unsigned i=0;i<sizeof sizes/sizeof sizes[0];i++) {
+        unsigned n=sizes[i];
+        for (unsigned off=0;off+n<=sizeof data;off++) {
+            uint64_t want=0,result=1;
+            for(unsigned b=0;b<n;b++)want=(want<<8)|data[off+b];
+            assert(ppu_read(&s,0x1000+off,n,&result)==PPU_OK && result==want);
+        }
+    }
+    uint64_t result;
+    assert(ppu_read(&s,0xffffffff,1,&result)==PPU_OK && result==0x2a);
+    const unsigned width[]={0,3,16,4,8,2,1,4};
+    const uint64_t address[]={0x1000,0x1000,0x1000,0x1007,0x1002,0xffffffff,UINT64_C(1)<<32,0x2000};
+    for (unsigned i=0;i<sizeof width/sizeof width[0];i++) {
+        result=UINT64_C(0x123456789abcdef0);
+        assert(ppu_read(&s,address[i],width[i],&result)==PPU_MEMORY);
+        assert(result==UINT64_C(0x123456789abcdef0));
+    }
+    ppu_drop(&s);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            t=Path(tmp); (t/'host.c').write_text(host)
+            subprocess.run([*CC,'-O2','-std=c11','-Wall','-Wextra','-Werror','-pedantic','-I',str(ROOT/'runtime'),
+                            str(ROOT/'runtime/ppu.c'),str(t/'host.c'),'-o',str(t/'probe')],check=True)
+            subprocess.run([*HOST_RUNNER,str(t/'probe')],check=True)
+
     def test_vmx_memory_requires_a_whole_region_and_invalidates_reservations(self):
         host=r"""
 #include "ppu.h"
