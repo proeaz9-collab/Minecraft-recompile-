@@ -54,6 +54,9 @@
     AVAudioFormat *_pcmFormat;
     HBPointer _pointer; uint64_t _result;
     uint32_t _clearARGB, _lastInput;
+    uint64_t _lastPadKey;
+    HbPadSample _physicalSample;
+    BOOL _physicalConnected,_usePhysicalPad;
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
     HBGuestMachine _machine;
@@ -457,6 +460,7 @@
         if (began) [self advanceFixture];
         return;
     }
+    if (!_physicalConnected) _usePhysicalPad=NO; /* Touch opts back into the virtual port. */
     hb_touch(&_pointer,(float)pt.x,(float)pt.y);
     [self runGuestActivated:began];
 }
@@ -471,10 +475,16 @@
 }
 - (void)runGuestInput:(uint32_t)input {
     BOOL activated=(input>>24)!=0;
-    if (_ranInput && !activated && _lastInput==input && !_machine.guest.opened) return;
-    _ranInput=YES; _lastInput=input&UINT32_C(0x0000ffff);
+    const BOOL usePhysical=_usePhysicalPad && !_bundleMarker;
+    const HbPadSample *pad=usePhysical && _physicalConnected ? &_physicalSample : NULL;
+    uint64_t padKey=usePhysical ? UINT64_C(1)<<48 : 0;
+    if (pad) padKey|=(UINT64_C(1)<<49)|((uint64_t)pad->digital1<<40)|((uint64_t)pad->digital2<<32)|
+        ((uint64_t)pad->right_x<<24)|((uint64_t)pad->right_y<<16)|((uint64_t)pad->left_x<<8)|pad->left_y;
+    if (_ranInput && !activated && _lastInput==input && _lastPadKey==padKey && !_machine.guest.opened) return;
+    _ranInput=YES; _lastInput=input&UINT32_C(0x0000ffff); _lastPadKey=padKey;
     HBGuestEffects effects={0};
-    int rc=hb_machine_frame(&_machine,10000,input,&_result,&effects);
+    int rc=usePhysical ? hb_machine_frame_with_pad(&_machine,10000,input,pad,&_result,&effects)
+                       : hb_machine_frame(&_machine,10000,input,&_result,&effects);
     _status.text=rc==PPU_OK ? [NSString stringWithFormat:@"Homebrew AOT · guest result %llu",(unsigned long long)_result]
                            : [NSString stringWithFormat:@"Homebrew AOT · guest stopped (%d)",rc];
     if (rc!=PPU_OK) return;
@@ -551,6 +561,18 @@
     CFTimeInterval now=CACurrentMediaTime(); float dt=_last?(float)(now-_last):0; _last=now;
     GCExtendedGamepad *pad=nil;
     for (GCController *gc in GCController.controllers) if ((pad=gc.extendedGamepad)) break;
+    _physicalConnected=pad!=nil;
+    if (pad) {
+        _usePhysicalPad=YES;
+        const uint8_t d1=(pad.dpad.left.isPressed?0x80:0)|(pad.dpad.down.isPressed?0x40:0)|
+            (pad.dpad.right.isPressed?0x20:0)|(pad.dpad.up.isPressed?0x10:0);
+        const uint8_t d2=(pad.buttonX.isPressed?0x80:0)|(pad.buttonA.isPressed?0x40:0)|
+            (pad.buttonB.isPressed?0x20:0)|(pad.buttonY.isPressed?0x10:0)|
+            (pad.rightShoulder.isPressed?0x08:0)|(pad.leftShoulder.isPressed?0x04:0)|
+            (pad.rightTrigger.isPressed?0x02:0)|(pad.leftTrigger.isPressed?0x01:0);
+        _physicalSample=hb_guest_gamepad(d1,d2,pad.leftThumbstick.xAxis.value,pad.leftThumbstick.yAxis.value,
+                                        pad.rightThumbstick.xAxis.value,pad.rightThumbstick.yAxis.value);
+    }
     BOOL activated=hb_pad(&_pointer,pad.leftThumbstick.xAxis.value,
         pad.leftThumbstick.yAxis.value,pad.buttonA.isPressed,dt);
 #if TARGET_OS_SIMULATOR

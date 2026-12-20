@@ -284,6 +284,24 @@ overrides. Set `HB_NUMERIC_SCANOUT_OUTPUT` to an existing absolute directory
 to retain the original ELF and raw big-endian ARGB frames. No Apple build,
 Simulator screenshot, physical device or commercial game is tested here.
 
+### Original CellPad connection and button sequence
+
+The host accepts a separate normal-mode controller snapshot for public
+`sys_io`; the existing virtual touch pad is still the default. On iOS,
+once an extended GameController is seen, ordinary guests receive its
+physical button levels and both sticks. Removing it reports a disconnected
+port rather than leaving a held button behind. Touch can select the
+virtual port again when no physical controller is present. The existing
+marker demonstration retains its pointer-based control profile.
+
+Run `bash examples/test_psl1ght_pad_lifecycle.sh` on Linux with clang and
+the PowerPC cross tools. One original PPC64 guest reads the full public
+PadInfo2 and PadData records, sees connect/press/hold/release, and gets a
+fresh neutral report after unplug-while-held and reconnect. The portable
+probe injects nine snapshots and verifies each guest-produced result;
+its unrelated legacy pointer remains held throughout. This does not
+exercise GameController, Bluetooth pairing or a physical iPhone.
+
 ### Original CellAudio stereo submission
 
 `--bind-homebrew` accepts seven [public PSL1GHT libaudio imports](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/sprx/libaudio/exports.h):

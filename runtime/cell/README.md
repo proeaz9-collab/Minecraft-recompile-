@@ -84,7 +84,14 @@ Architecture references: [IBM SPU ISA](https://arcb.csc.ncsu.edu/~mueller/cluste
 
 ## CellPad normal-mode report encoder
 
-An embedding host can supply a six-byte physical or synthetic sample to `hb_cell_pad_poll` and receive a 132-byte big-endian [CellPadData](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h) record. Its `len` is 8 on first connection or change, and 0 for unchanged samples. The tests verify report bytes, disconnect/reconnect, buffer bounds and change detection. This host-side component is not automatically linked to guest imports or the iOS controller snapshot. Pressure, sensors, vibration, and full `sys_io` are not implemented.
+An embedding host can supply a six-byte physical or synthetic sample to `hb_cell_pad_poll` and receive a 132-byte big-endian [CellPadData](https://github.com/ps3dev/PSL1GHT/blob/master/ppu/include/io/pad.h) record. Its `len` is 8 on first connection or change, and 0 for unchanged samples. The tests verify report bytes, disconnect/reconnect, buffer bounds and change detection.
+The AOT host binds public normal-mode pad imports, including
+[`ioPadGetInfo2`](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/include/io/pad.h).
+It returns 124 big-endian bytes with seven status/settings/capability/type
+slots, only port zero active, and a one-shot assignment-change bit on
+either connection transition. A bad write cannot consume it.
+An unplug discards the cached report even if the guest does not poll.
+Pressure, sensors, vibration and additional active ports are not implemented.
 
 ### User-memory ABI (default-container homebrew profile)
 

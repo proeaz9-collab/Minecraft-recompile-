@@ -9,7 +9,7 @@ State is based on observed tests, not planned support. The target title is **not
 | Cooperative PPU atomics | 32/64-bit LR/SC with matching reservations, same-line store/SPU PUT invalidation and serial fences | Multi-PPE scheduling, async ordering, exception delivery and SPU reservation commands |
 | Guest memory | Sparse 32-bit PT_LOAD address space with permission checks and BSS; stack; default-container LV2 page allocation/free/query; big-endian 1/2/4/8-byte accesses and bounded instruction execution | Container-specific allocation, shared mappings, physical aliases, end-to-end MMIO, alignment/exception model |
 | SPU | Standalone interpreter, 21 operations, 128 vector registers, 256 KiB local store, SPU ELF32-BE loader and bounded CLI, mailboxes, execution budget, permission-checked synchronous MFC GET/PUT and tag queries | SPU loading and scheduling from PPU, async/full MFC, full ISA |
-| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; three offline sys_io pad imports and seven bounded CellAudio PCM imports | General module/PRX imports, threads, synchronization, general filesystem; diagnostic homebrew calls are not stock guest APIs |
+| LV2 / Cell | PPU syscall adapter for 3 synthetic process/timebase queries and stock-numbered user memory calls 348/349/352 and bounded read-only file calls 801/802/804; four offline sys_io pad imports and seven bounded CellAudio PCM imports | General module/PRX imports, threads, synchronization, general filesystem; diagnostic homebrew calls are not stock guest APIs |
 | RSX to Metal | Validated guest clear packets, private diagnostic triangles, a bounded stock-method immediate triangle subset and three bounded GCM setup/control plus four display/config imports, and a guest RAM PUT/GET queue with main-memory F32x2/U8x4 arrays with bounded U16/U32 indexing; guest transforms camera positions before real Metal rendering via precompiled shaders | Full GCM setup/MMIO, async FIFO, game shaders, textures, GPU synchronization |
 | Visible homebrew menu | Guest chooses an active row; portable framebuffer displays menu, successful run and audio request; actual PNG captures verified on Linux | Verify iOS display on device; unrelated to Minecraft menu |
 | Audio / touch / gamepad | Original scene reads normal pad input via imported sys_io functions; legacy diagnostics can request a beep; compiled homebrew can submit one stereo CellAudio PCM block per host tick | Continuous CellAudio ring and events, additional pad modes and physical device verification |
@@ -980,3 +980,13 @@ produce identical captures. The iOS route uses a separate AVAudioEngine
 player and keeps the legacy cue; playback has not been verified in Xcode,
 Simulator or on hardware. Shared ring buffers and continuous scheduling
 are not modeled.
+
+72. **Local: real sys_io pad metadata and connection-aware guest input.**
+Bind the public PadInfo2 import in an original compiled PPC64 homebrew.
+On Linux x86-64 and ARM64/QEMU, the same ELF returned nine exact guest
+states for an absent port, connect, press, hold, release, another press,
+unplug while held, a quiet unplugged frame and reconnect. The output
+includes both normalized sticks and the one-shot assignment flag.
+Invalid output cannot consume the flag; a reconnect invalidates the
+old held report even without a poll in between. The iOS host has a
+separate GameController route, but no Apple or physical input test ran.

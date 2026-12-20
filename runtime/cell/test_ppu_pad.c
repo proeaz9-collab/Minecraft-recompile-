@@ -41,6 +41,19 @@ int main(void){
     assert(call(&s,&a,&pad,HB_IO_PAD_END,0,0)==0);
     assert(call(&s,&a,&pad,HB_IO_PAD_END,0,0)==0x80121104);
     assert(call(&s,&a,&pad,HB_IO_PAD_INIT,127,0)==0);
+    assert(call(&s,&a,&pad,HB_IO_PAD_INFO2,0x20fc,0)==HB_PAD_INVALID && a.assignment_changed);
+    assert(read_(&s,0x20fc,4)==0xaabbccdd);
+    assert(call(&s,&a,&pad,HB_IO_PAD_INFO2,0x2000,0)==0);
+    assert(read_(&s,0x2000,8)==UINT64_C(0x0000000700000001));
+    assert(read_(&s,0x200c,4)==3 && !a.assignment_changed);
+    assert(call(&s,&a,&pad,HB_IO_PAD_INFO2,0x2000,0)==0 && read_(&s,0x200c,4)==1);
+    assert(call(&s,&a,&pad,HB_IO_PAD_READ,0,0x2000)==0 && read_(&s,0x2000,4)==8);
+    /* Unplug and reconnect across unpolled ticks. The same sample must be
+     * sent again and the pending assignment edge may not disappear. */
+    hb_ppu_pad_snapshot(&a,NULL);
+    hb_ppu_pad_snapshot(&a,&pad);
+    assert(!a.port0.reported && a.assignment_changed);
+    assert(call(&s,&a,&pad,HB_IO_PAD_INFO2,0x2000,0)==0 && read_(&s,0x200c,4)==3);
     assert(call(&s,&a,&pad,HB_IO_PAD_READ,0,0x2000)==0 && read_(&s,0x2000,4)==8);
     ppu_drop(&s); puts("PPU pad: isolated life cycle, unmapped/short ranges, disconnect, changed/held reports passed.");
 }

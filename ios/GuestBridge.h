@@ -26,6 +26,8 @@ typedef struct {
 
 /* Unified touch/controller snapshot, unsigned 8-bit X/Y and press edge. */
 uint32_t hb_guest_input(float x, float y, bool activated);
+/* Host axes are [-1,1], Y upward. Produce normal PS3 axes, Y downward. */
+HbPadSample hb_guest_gamepad(uint8_t digital1,uint8_t digital2,float lx,float ly,float rx,float ry);
 /* App uses one bounded machine per view, initially {0}. A present syscall
  * publishes a finished frame and suspends at the next instruction. A normal
  * subroutine return restarts legacy one-shot guests on their next input.
@@ -33,6 +35,10 @@ uint32_t hb_guest_input(float x, float y, bool activated);
 typedef struct { PpuSession guest; CellFs files; HbPadService pad; HbAudioService audio; HBRSXQueue queue; int failure; } HBGuestMachine;
 int hb_machine_frame(HBGuestMachine *machine,uint64_t budget,uint32_t input,uint64_t *result,HBGuestEffects *effects);
 void hb_machine_reset(HBGuestMachine *machine);
+/* Explicitly connected (sample) or disconnected (NULL) port 0. The legacy
+ * pointer/activation snapshot remains independent of public sys_io data. */
+int hb_machine_frame_with_pad(HBGuestMachine *machine,uint64_t budget,uint32_t input,
+                              const HbPadSample *sample,uint64_t *result,HBGuestEffects *effects);
 /* Calls the AOT guest with fresh memory. Effects and result update only on success. */
 int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects);
 #endif
