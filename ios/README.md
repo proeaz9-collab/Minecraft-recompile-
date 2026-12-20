@@ -302,6 +302,30 @@ probe injects nine snapshots and verifies each guest-produced result;
 its unrelated legacy pointer remains held throughout. This does not
 exercise GameController, Bluetooth pairing or a physical iPhone.
 
+### One original input, sound and picture fixture
+
+`bash examples/test_psl1ght_pad_av.sh` builds one original PPC64
+soundboard with the genuine `sys_io`, `cellAudio` and `cellGcmSys`
+records. It writes its own 16×9 local framebuffer and uses a public
+GCM flip to publish each frame along with any generated stereo block.
+Cross on the left plays the high cue; Cross on the right plays a lower
+cue with different channel gains. Holding never retriggers. Unplugging
+clears the marker and stops new cues; a controller that reconnects
+already held must be released before it can trigger again. Cross and
+Square together close the guest cleanly.
+
+The portable test injects ten input snapshots. An independent Python
+oracle compares all 1,440 pixels and three 256-frame stereo blocks,
+including the absent-audio frames. With `HB_PAD_AV_OUTPUT` pointing to
+an existing absolute directory, the script retains the original
+`pad_av.elf` and raw combined capture. Both local architectures can
+run the same ELF with identical output.
+
+On a Mac, that ELF is input to the ordinary iOS builder with
+`HB_ELF=/absolute/path/pad_av.elf HB_ENTRY_FORMAT=opd32 HB_BIND_HOMEBREW=1`.
+The portable run is not proof of native audio, GameController input
+or a physical iPhone run.
+
 ### Original CellAudio stereo submission
 
 `--bind-homebrew` accepts seven [public PSL1GHT libaudio imports](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/sprx/libaudio/exports.h):

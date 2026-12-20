@@ -990,3 +990,13 @@ includes both normalized sticks and the one-shot assignment flag.
 Invalid output cannot consume the flag; a reconnect invalidates the
 old held report even without a poll in between. The iOS host has a
 separate GameController route, but no Apple or physical input test ran.
+
+73. **Local: one guest combines pad-driven stereo cues with actual GCM scanout.**
+The same original PPC64 ELF polls public pad state, synthesizes either
+of two unequal-channel short cues and draws a live input marker. A public
+flip publishes the guest framebuffer and any PCM together. A hold does
+not repeat a cue. Unplug while held removes the marker and publishes no
+PCM, and reconnecting while still held requires a release before a new
+press. x86-64 and ARM64/QEMU deliver identical 10 frames and three stereo
+blocks. The independent oracle rejects altered pixels, an extra held cue
+and reversed channels. This checkpoint does not claim Apple playback.
