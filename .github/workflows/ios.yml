@@ -223,6 +223,100 @@ jobs:
             build/vmx-simulator/*/render-result.txt
           if-no-files-found: warn
           retention-days: 7
+  native-probe-fixtures:
+    needs: compiler-abi
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    timeout-minutes: 10
+    steps:
+      - name: Install locked PowerPC fixture compilers from Debian trixie
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git gcc libc6-dev libelf-dev python3 python3-pil \
+            clang-19=1:19.1.7-3+b1 binutils-powerpc64-linux-gnu=2.44-3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare and prove the two exact original Simulator inputs on Linux
+        env:
+          PPC_CLANG: clang-19
+        run: |
+          mkdir -p build
+          bash ios/prepare-native-probe-inputs.sh build/native-probe-inputs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Original-PSL1GHT-SPU-mailbox-fixture
+          path: build/native-probe-inputs/mailbox
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Original-PSL1GHT-pad-AV-fixture
+          path: build/native-probe-inputs/pad-av
+          if-no-files-found: error
+          retention-days: 1
+  ios-mailbox-and-pad-av:
+    needs: [compiler-abi, native-probe-fixtures]
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - probe: mailbox
+            input_artifact: Original-PSL1GHT-SPU-mailbox-fixture
+            evidence_artifact: HomebrewAOT-iOS-Simulator-SPU-Mailbox-DMA
+          - probe: pad-av
+            input_artifact: Original-PSL1GHT-pad-AV-fixture
+            evidence_artifact: HomebrewAOT-iOS-Simulator-Pad-Audio-Video
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record exact native probe provenance
+        env:
+          DISPATCH_MODEL: ${{ inputs.contributor_model }}
+          DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
+        run: python3 tools/build_info.py --output "build/${{ matrix.probe }}-simulator/build-info.json"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.input_artifact }}
+          path: ${{ runner.temp }}/native-probe-inputs
+      - name: Install the PNG verification dependency
+        run: |
+          python3 -m venv "$RUNNER_TEMP/verify-native-probe"
+          "$RUNNER_TEMP/verify-native-probe/bin/pip" install 'Pillow==13.0.0'
+      - name: Verify installed guest and rendered proof on iPhone Simulator
+        shell: bash
+        env:
+          HB_PROBE: ${{ matrix.probe }}
+        run: |
+          export HB_VERIFY_PYTHON="$RUNNER_TEMP/verify-native-probe/bin/python"
+          export HB_BUILD_INFO="build/$HB_PROBE-simulator/build-info.json"
+          case "$HB_PROBE" in
+            mailbox)
+              HB_SPU_TEXTURE_INPUT_DIR="$RUNNER_TEMP/native-probe-inputs" HB_SPU_TEXTURE_CASE=mailbox \
+                bash ios/test-spu-texture-simulator.sh "build/$HB_PROBE-simulator"
+              ;;
+            pad-av)
+              HB_PAD_AV_INPUT_DIR="$RUNNER_TEMP/native-probe-inputs" \
+                bash ios/test-pad-av-simulator.sh "build/$HB_PROBE-simulator"
+              ;;
+            *) exit 2 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.evidence_artifact }}
+          path: |
+            build/${{ matrix.probe }}-simulator/*.png
+            build/${{ matrix.probe }}-simulator/*.json
+            build/${{ matrix.probe }}-simulator/*.txt
+            build/${{ matrix.probe }}-simulator/*.log
+            build/${{ matrix.probe }}-simulator/*.av
+            build/${{ matrix.probe }}-simulator/*.bin
+          if-no-files-found: warn
+          retention-days: 7
   ipa:
     runs-on: macos-15
     timeout-minutes: 20

@@ -9,6 +9,9 @@
 #include "SPUTextureHost.h"
 #include "AlphaHost.h"
 #include "HomebrewMenu.h"
+#if TARGET_OS_SIMULATOR
+#include "PadAVFixture.h"
+#endif
 #include <math.h>
 
 /* This view accepts pointer events only in its displayed framebuffer area. */
@@ -29,8 +32,10 @@
 - (void)runGuestInput:(uint32_t)input;
 - (void)startFixtureIfPresent;
 - (void)advanceFixture;
+- (BOOL)playGuestPCM:(const HbAudioBlock *)pcm;
 #if TARGET_OS_SIMULATOR
 - (void)advanceMarkerProbe;
+- (void)advancePadAVProbe;
 #endif
 @end
 @implementation HomebrewScreen {
@@ -42,6 +47,8 @@
     unsigned _firstDisplayID; BOOL _isScanoutProbe,_advanceScanout,_isMarkerProbe;
     unsigned _markerStep; NSTimer *_markerTimer;
     BOOL _spuTextureProbe; NSTimer *_spuTextureTimer;
+    BOOL _padAVProbe,_padAVFailed; unsigned _padAVStep;
+    NSString *_padAVHash;
 #endif
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _scenePipeline;
@@ -72,6 +79,7 @@
     [super viewDidLoad];
 #if TARGET_OS_SIMULATOR
     _isScanoutProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-scanout-test"];
+    _padAVProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-pad-av-test"];
 #endif
     _isDepthProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-depth-test"];
     self.view.backgroundColor=[UIColor colorWithRed:.035 green:.045 blue:.07 alpha:1];
@@ -81,6 +89,19 @@
         [self.view addSubview:l];
     }
 #if TARGET_OS_SIMULATOR
+    if (_padAVProbe) {
+        NSURL *url=[NSBundle.mainBundle URLForResource:@"pad-av-manifest" withExtension:@"json"];
+        NSData *manifest=url ? [NSData dataWithContentsOfURL:url] : nil;
+        id info=manifest ? [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL] : nil;
+        if (![info isKindOfClass:NSDictionary.class] ||
+            ![info[@"profile"] isEqual:@"original-psl1ght-pad-av"] ||
+            ![info[@"guest_sha256"] isKindOfClass:NSString.class] ||
+            [(NSString *)info[@"guest_sha256"] length]!=64) {
+            _status.text=@"Missing original pad A/V build identity";return;
+        }
+        _padAVHash=info[@"guest_sha256"];
+        _guide.text=@"Original soundboard with injected Simulator test input.";
+    }
     if (_isScanoutProbe) {
         NSURL *url=[NSBundle.mainBundle URLForResource:@"scanout-manifest" withExtension:@"json"];
         NSData *manifest=url ? [NSData dataWithContentsOfURL:url] : nil;
@@ -181,8 +202,8 @@
     [self runGuestActivated:NO];
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
 #if TARGET_OS_SIMULATOR
-    if (_vmxFrameDemo && !dev) { _status.text=@"VMX frame needs a Metal device";return; }
-    if (!_vmxFrameDemo && (!dev || [NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-software"])) {
+    if ((_vmxFrameDemo || _padAVProbe) && !dev) { _status.text=@"Original fixture needs a Metal device";return; }
+    if (!_vmxFrameDemo && !_padAVProbe && (!dev || [NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-software"])) {
         _guide.text=@"Simulator software display. Tap a row to activate.";
         _softwareCanvas=[[UIImageView alloc] initWithFrame:CGRectZero];
         _softwareCanvas.userInteractionEnabled=YES;
@@ -469,7 +490,7 @@
 #if TARGET_OS_SIMULATOR
     /* Hold the actual current guest buffer until its numbered marker exists.
      * Each marker advances at most one public flip in this process. */
-    if(_isMarkerProbe || (_isScanoutProbe && _scanout.valid && !_advanceScanout))return;
+    if(_padAVProbe || _isMarkerProbe || (_isScanoutProbe && _scanout.valid && !_advanceScanout))return;
 #endif
     [self runGuestInput:hb_guest_input(_pointer.x,_pointer.y,activated)];
 }
@@ -546,15 +567,59 @@
     if (![self ensureAudio] || !_beep.frameLength) return;
     [_player stop]; [_player scheduleBuffer:_beep completionHandler:nil]; [_player play];
 }
-- (void)playGuestPCM:(const HbAudioBlock *)pcm {
-    if (![self ensureAudio]) return;
+- (BOOL)playGuestPCM:(const HbAudioBlock *)pcm {
+    if (![self ensureAudio]) return NO;
     AVAudioPCMBuffer *buffer=[[AVAudioPCMBuffer alloc] initWithPCMFormat:_pcmFormat frameCapacity:HB_AUDIO_FRAMES];
     float *const *channels=buffer.floatChannelData;
-    if (!channels || !hb_audio_planar(pcm,channels[0],channels[1],buffer.frameCapacity)) return;
+    if (!channels || !hb_audio_planar(pcm,channels[0],channels[1],buffer.frameCapacity)) return NO;
     buffer.frameLength=HB_AUDIO_FRAMES;
     /* Bounded short-block playback, not a physical CellAudio clock or stream. */
     [_pcmPlayer stop]; [_pcmPlayer scheduleBuffer:buffer completionHandler:nil]; [_pcmPlayer play];
+    return YES;
 }
+
+#if TARGET_OS_SIMULATOR
+- (void)advancePadAVProbe {
+    if (!_padAVProbe || _padAVFailed || !_padAVHash || _padAVStep>=HB_PAD_AV_EXIT_STEP) return;
+    const unsigned step=_padAVStep+1;
+    NSString *dir=NSTemporaryDirectory();
+    if (step>1 && ![NSFileManager.defaultManager fileExistsAtPath:
+            [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-pad-av-step-%u",step]]]) return;
+    HbPadSample pad;
+    const bool connected=hb_pad_av_input(step,&pad);
+    HBGuestEffects effects={0};
+    const int rc=hb_machine_frame_with_pad(&_machine,15000,0,connected?&pad:NULL,&_result,&effects);
+    const BOOL done=step==HB_PAD_AV_EXIT_STEP;
+    const BOOL clean=!effects.has_menu && !effects.has_clear && !effects.has_scene && !effects.wants_tone;
+    uint8_t packet[HB_PAD_AV_PACKET_BYTES];
+    const size_t bytes=done ? 0 : hb_pad_av_packet(&effects,packet,sizeof packet);
+    BOOL ok=rc==PPU_OK && clean &&
+         (done ? (_result==42 && !_machine.guest.opened && !effects.scanout.valid && !effects.pcm.contributions)
+               : (!_result && _machine.guest.opened && _machine.queue.flips==step && bytes));
+    BOOL scheduled=NO;
+    if (ok && !done) {
+        NSString *name=[NSString stringWithFormat:@"hb-pad-av-frame-%u.bin",step];
+        ok=[[NSData dataWithBytes:packet length:bytes] writeToFile:[dir stringByAppendingPathComponent:name]
+                                                       atomically:YES];
+        if (ok && effects.pcm.contributions) scheduled=[self playGuestPCM:&effects.pcm];
+    }
+    _padAVStep=step; _padAVFailed=!ok;
+    _status.text=ok ? (done ? @"PAD A/V · guest exit 42" : [NSString stringWithFormat:@"PAD A/V · frame %u",step])
+                    : [NSString stringWithFormat:@"PAD A/V · stopped at step %u",step];
+    if (ok && !done) _scanout=effects.scanout;
+    NSDictionary *proof=@{
+        @"environment":@"iOS Simulator",@"renderer":@"Metal",@"input":@"scripted-project-fixture",
+        @"guest_sha256":_padAVHash,@"app_pid":@(NSProcessInfo.processInfo.processIdentifier),
+        @"step":@(step),@"ok":@((BOOL)ok),@"rc":@(rc),@"result":@(_result),
+        @"flips":@(_machine.queue.flips),@"guest_open":@((BOOL)(_machine.guest.opened!=0)),
+        @"scanout_valid":@((BOOL)effects.scanout.valid),@"id":@(effects.scanout.id),
+        @"pcm_blocks":@(effects.pcm.contributions),@"audio_scheduled":@((BOOL)scheduled)
+    };
+    NSData *json=[NSJSONSerialization dataWithJSONObject:proof options:0 error:nil];
+    [json writeToFile:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"hb-pad-av-proof-%u.json",step]]
+           atomically:YES];
+}
+#endif
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView *)view {
@@ -583,6 +648,7 @@
     [self runGuestActivated:(_bundleMarker ? pad.buttonA.isPressed : activated)];
 #if TARGET_OS_SIMULATOR
     if (_isMarkerProbe) [self advanceMarkerProbe];
+    if (_padAVProbe) [self advancePadAVProbe];
     _advanceScanout=NO;
     if (verifyPan) {
         _sceneMarker=nil;

@@ -1000,3 +1000,13 @@ PCM, and reconnecting while still held requires a release before a new
 press. x86-64 and ARM64/QEMU deliver identical 10 frames and three stereo
 blocks. The independent oracle rejects altered pixels, an extra held cue
 and reversed channels. This checkpoint does not claim Apple playback.
+
+74. **Local: two independent Apple Simulator proofs are wired after compiler tests.**
+The Linux producer uses pinned Debian clang and PowerPC binutils, verifies
+the original mailbox and pad A/V inputs through the real preparation
+path, and uploads them separately on a future approved run. The two
+Apple jobs download their own input, verify installed identity and retain
+separate screenshot and process evidence. The pad A/V job also verifies
+native app-generated PCM and distinguishes scheduling from audible output.
+Only the Linux producer and offline checks ran here; no Apple, GitHub
+Actions or physical device was used for this checkpoint.

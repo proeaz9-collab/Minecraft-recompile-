@@ -26,7 +26,13 @@ done
 "${CC:-cc}" -O2 "$sdk/tools/sprxlinker/linker.c" -l:libelf.so.1 -o postlink
 ./postlink pad_av.elf
 sha256sum pad_av.elf > unchanged
-python3 -B "$root/tools/ppu_aot.py" pad_av.elf --entry-format opd32 --bind-homebrew -o guest.c
+if [[ "${HB_PAD_AV_CHECK_PREPARATION:-0}" == 1 ]];then
+    HB_PAD_AV_INPUT_ELF="$d/pad_av.elf" HB_PAD_AV_PREPARE_ONLY=1 bash "$root/ios/build-ipa.sh" "$d/prep"
+    python3 -B "$root/ios/pad_av_assets.py" verify pad_av.elf "$d/prep/pad-av-prepared/pad-av-manifest.json"
+    cp "$d/prep/pad-av-prepared/guest.c" guest.c
+else
+    python3 -B "$root/tools/ppu_aot.py" pad_av.elf --entry-format opd32 --bind-homebrew -o guest.c
+fi
 "${HB_ABI_TEST_CC:-${CC:-cc}}" -std=c11 -O2 -pedantic -Wall -Wextra -Werror \
     -I "$root/runtime" -I "$root/runtime/cell" -I "$root/ios" guest.c "$root/runtime/ppu.c" \
     "$root/runtime/cell/"{lv2,ppu_lv2,rofs,spu,spu_elf,pad,ppu_pad}.c \

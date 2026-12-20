@@ -326,6 +326,36 @@ On a Mac, that ELF is input to the ordinary iOS builder with
 The portable run is not proof of native audio, GameController input
 or a physical iPhone run.
 
+### Reproduce both new iPhone Simulator probes
+
+After `compiler-abi` succeeds, the workflow builds the exact original
+mailbox and pad A/V fixtures in Debian trixie using pinned clang
+19.1.7 and PowerPC binutils 2.44. The Linux staging step executes the
+same prepared C used for the eventual iOS binaries. For a local Linux
+reproduction, run:
+
+```bash
+PPC_CLANG=clang-19 bash ios/prepare-native-probe-inputs.sh build/native-probe-inputs
+```
+
+Transfer its two original fixture folders to an Apple-silicon Mac with
+Xcode, an iPhone Simulator and Python with Pillow. Run:
+
+```bash
+HB_SPU_TEXTURE_CASE=mailbox HB_SPU_TEXTURE_INPUT_DIR=/absolute/path/mailbox \
+  bash ios/test-spu-texture-simulator.sh build/mailbox-simulator
+HB_PAD_AV_INPUT_DIR=/absolute/path/pad-av \
+  bash ios/test-pad-av-simulator.sh build/pad-av-simulator
+```
+
+The workflow produces two independent evidence artifacts:
+`HomebrewAOT-iOS-Simulator-SPU-Mailbox-DMA` for the three mailbox
+screenshots and guest exit, and `HomebrewAOT-iOS-Simulator-Pad-Audio-Video`
+for ten actual Metal screenshots, the installed fixture identity,
+byte-exact PCM from the native app, and the guest exit. The latter
+records whether AVAudioEngine accepted scheduling without claiming
+audibility, and uses injected input, not a physical controller.
+
 ### Original CellAudio stereo submission
 
 `--bind-homebrew` accepts seven [public PSL1GHT libaudio imports](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/sprx/libaudio/exports.h):

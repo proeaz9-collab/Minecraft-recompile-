@@ -22,6 +22,14 @@ spu_prepare="${HB_SPU_PREPARE_ONLY:-0}"
 texture_source="${HB_SPU_TEXTURE_INPUT_DIR:-}"
 texture_prepare="${HB_SPU_TEXTURE_PREPARE_ONLY:-0}"
 texture_flags=()
+pad_av_source="${HB_PAD_AV_INPUT_ELF:-}"
+pad_av_prepare="${HB_PAD_AV_PREPARE_ONLY:-0}"
+if [[ "$pad_av_prepare" == 1 && -z "$pad_av_source" ]];then
+    echo 'HB_PAD_AV_PREPARE_ONLY requires HB_PAD_AV_INPUT_ELF' >&2;exit 2
+fi
+if [[ -n "$pad_av_source" && "$pad_av_prepare" != 1 && "${HB_TARGET:-device}" != simulator ]];then
+    echo 'The injected pad A/V profile is Simulator-only.' >&2;exit 2
+fi
 case "${HB_SPU_TEXTURE_CASE:-indexed}" in
     indexed) ;;
     mailbox)
@@ -38,6 +46,17 @@ scanout_source="${HB_SCANOUT_INPUT_ELF:-}"
 scanout_prepare="${HB_SCANOUT_PREPARE_ONLY:-0}"
 vmx_source="${HB_VMX_FRAME_INPUT_DIR:-}"
 vmx_prepare="${HB_VMX_FRAME_PREPARE_ONLY:-0}"
+if [[ -n "$pad_av_source" ]];then
+    if [[ -n "${HB_ELF:-}${HB_OPD32_ROOTS:-}${HB_ENTRY_FORMAT:-}$texture_source$alpha_source$scanout_source$vmx_source" ||
+          "$spu_demo" == 1 || "$spu_prepare" == 1 || "$texture_prepare" == 1 || "$alpha_prepare" == 1 ||
+          "$scanout_prepare" == 1 || "$vmx_prepare" == 1 || "${HB_SCENE_DEMO:-0}" == 1 ||
+          "${HB_MARKER_DEMO:-0}" == 1 || "${HB_MARKER_PREPARE_ONLY:-0}" == 1 ||
+          "${HB_STATIC_TLS:-0}" == 1 || "$bind_sysfs" == 1 ]];then
+        echo 'Pad A/V needs its own original ELF and no other profile.' >&2;exit 2
+    fi
+    elf="$tmp/pad_av.elf"; entry_format=opd32; bind_homebrew=1
+    python3 -B ios/pad_av_assets.py prepare "$pad_av_source" "$tmp" "$app"
+fi
 if [[ "$vmx_prepare" == 1 && -z "$vmx_source" ]];then
     echo 'HB_VMX_FRAME_PREPARE_ONLY requires HB_VMX_FRAME_INPUT_DIR' >&2;exit 2
 fi
@@ -112,7 +131,7 @@ if [[ "$marker_demo" == 1 ]];then
     entry_format=opd32;bind_homebrew=1
     python3 -B ios/marker_assets.py "$elf" "$app"
 fi
-if [[ -z "${HB_ELF:-}$texture_source$alpha_source$scanout_source$vmx_source" && "$spu_demo" != 1 ]]; then
+if [[ -z "${HB_ELF:-}$texture_source$alpha_source$scanout_source$vmx_source$pad_av_source" && "$spu_demo" != 1 ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
     entry_format=opd32; bind_homebrew=1
@@ -128,6 +147,12 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$pad_av_prepare" == 1 ]];then
+    mkdir "$out/pad-av-prepared"
+    install -m 644 "$tmp/guest.c" "$app/pad-av-manifest.json" "$out/pad-av-prepared"
+    printf '%s\n' 'Prepared original pad A/V C and build identity: no Apple binary or IPA.'
+    exit 0
+fi
 if [[ "$vmx_prepare" == 1 ]];then
     mkdir "$out/vmx-frame-prepared"
     install -m 644 "$tmp/guest.c" "$app/vmx-frame.rgba" "$app/vmx-frame-manifest.json" "$out/vmx-frame-prepared"
@@ -182,6 +207,9 @@ fi
 if [[ -n "$texture_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
     echo 'Native SPU texture build requires macOS with Xcode; only preparation is available here.' >&2;exit 2
 fi
+if [[ -n "$pad_av_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
+    echo 'Native pad A/V needs Apple-silicon macOS with Xcode; not run.' >&2;exit 2
+fi
 sdk="$(xcrun --sdk "$platform" --show-sdk-path)"
 cc="$(xcrun --sdk "$platform" --find clang)"
 args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
@@ -220,7 +248,10 @@ if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     xcrun --sdk "$platform" metallib "$tmp/scene.air" -o "$app/RSXScene.metallib"
 fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
-if [[ -n "$alpha_source" ]];then
+if [[ -n "$pad_av_source" ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.padav "$app/Info.plist"
+    plutil -replace CFBundleDisplayName -string 'Homebrew Pad A/V' "$app/Info.plist"
+elif [[ -n "$alpha_source" ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.alpha "$app/Info.plist"
     plutil -replace CFBundleDisplayName -string 'Homebrew Alpha' "$app/Info.plist"
     plutil -insert UIFileSharingEnabled -bool YES "$app/Info.plist"

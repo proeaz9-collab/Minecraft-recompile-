@@ -30,23 +30,28 @@ def audio(period, l, r):
     return tuple(gain * sign for sign in phase * (256 // period) for gain in (l, r))
 
 
+def verify_step(packet, step):
+    name, x, marker, cue = STEPS[step-1]
+    pkt = 1 + PIXELS.size + (SAMPLES.size if cue is not None else 0)
+    if len(packet) != pkt or packet[0] != int(cue is not None):
+        raise ValueError(f"{name}: wrong count of submitted PCM blocks or missing frame")
+    pixels = PIXELS.unpack_from(packet, 1)
+    background = CONNECTED if x is not None else DISCONNECTED
+    for i, got in enumerate(pixels):
+        row, col = divmod(i, 16)
+        expected = marker if col == x and row in range(2, 7) else background
+        if got != expected:
+            raise ValueError(f"{name}: pixel ({col},{row}) = {got:#x}, expected {expected:#x}")
+    if cue is not None and SAMPLES.unpack_from(packet, 1+PIXELS.size) != audio(*cue):
+        raise ValueError(f"{name}: stereo samples differ from the reference")
+
+
 def verify(data):
     offset = 0
-    for name, x, marker, cue in STEPS:
-        if len(data) < offset + 1 + PIXELS.size or data[offset] != int(cue is not None):
-            raise ValueError(f"{name}: wrong count of submitted PCM blocks or missing frame")
-        pixels = PIXELS.unpack_from(data, offset + 1)
-        offset += 1 + PIXELS.size
-        background = CONNECTED if x is not None else DISCONNECTED
-        for i, got in enumerate(pixels):
-            row, col = divmod(i, 16)
-            expected = marker if col == x and row in range(2, 7) else background
-            if got != expected:
-                raise ValueError(f"{name}: pixel ({col},{row}) = {got:#x}, expected {expected:#x}")
-        if cue is not None:
-            if len(data) < offset + SAMPLES.size or SAMPLES.unpack_from(data, offset) != audio(*cue):
-                raise ValueError(f"{name}: stereo samples differ from the reference")
-            offset += SAMPLES.size
+    for step, (_, _, _, cue) in enumerate(STEPS, 1):
+        packet_bytes = 1 + PIXELS.size + (SAMPLES.size if cue is not None else 0)
+        verify_step(data[offset:offset+packet_bytes], step)
+        offset += packet_bytes
     if offset != len(data):
         raise ValueError("unexpected trailing frame or PCM data")
 
