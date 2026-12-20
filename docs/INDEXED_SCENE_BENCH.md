@@ -79,3 +79,12 @@ with zero submitted frames is not a renderer benchmark.
 Linux can verify the collector math with `bash ios/test-frame-timing.sh`.
 Add `HB_FRAME_TIMING_PREPARE_ONLY=1` to the build command to check the
 unchanged original guest, generated C and manifest without an Apple binary.
+
+The separate `ios-frame-timing` Actions job and
+`bash ios/test-frame-timing-simulator.sh` check the default indexed build
+with the timing switches unset (no collector symbols, extra manifest or
+file sharing), then build and launch the opt-in app in a disposable
+iPhone Simulator. The smoke check ties the JSON to the actual app PID and
+fixture identity, checks the count and ordering of measurements, and
+does not enforce a performance threshold. Passing it would not establish
+any timing on physical hardware.

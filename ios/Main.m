@@ -756,6 +756,7 @@ static NSDictionary *timing_ms(HBTimingStats s) {
     NSString *environment=@"iPhoneOS";
 #endif
     NSDictionary *report=@{@"identity":identity,@"environment":environment,
+        @"app_pid":@(NSProcessInfo.processInfo.processIdentifier),
         @"ios_version":UIDevice.currentDevice.systemVersion,@"clock":@"CACurrentMediaTime",
         @"preferred_fps":@(view.preferredFramesPerSecond),@"width":@(HB_WIDTH),@"height":@(HB_HEIGHT),
         @"warmup":@(HB_TIMING_WARMUP),@"frames":@(summary.frames),@"submitted":@(summary.submitted),
