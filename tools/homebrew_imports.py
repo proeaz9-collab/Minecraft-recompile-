@@ -12,11 +12,14 @@ GCM={0x15bae46b:0x4b00,0xa547adde:0x4b01,0x21ac3697:0x4b02,
      0xe315a0b2:0x4b03,0xa53d12ae:0x4b04,0xdc09357e:0x4b05,0x93806525:0x4b06,
      0x72a577ce:0x4b07,0xb2e761d4:0x4b08}
 PAD={0x1cf98800:0x4a00,0x8b72cda1:0x4a01,0x4d9b75d5:0x4a02}
+# Public cellAudio NIDs, private traps for the bounded stereo output profile.
+AUDIO={0x0b168f92:0x4c00,0xca5ac370:0x4c01,0xcd7bc431:0x4c02,
+       0x89be28f2:0x4c03,0x5b1e2c73:0x4c04,0x4129fe2d:0x4c05,0xdab029aa:0x4c06}
 
 def bind_imports(raw,segments,fetch,segment_type,error,with_io=False):
     """Validate the entire table before publishing any patched loader image."""
     modules={b'sys_fs\0':FS}
-    if with_io:modules.update({b'sys_io\0':PAD,b'cellGcmSys\0':GCM})
+    if with_io:modules.update({b'sys_io\0':PAD,b'cellGcmSys\0':GCM,b'cellAudio\0':AUDIO})
     shoff=struct.unpack_from('>Q',raw,40)[0]
     stride,count,names_idx=struct.unpack_from('>HHH',raw,58)
     if not shoff or stride!=64 or not 0<names_idx<count<=4096 or shoff+stride*count>len(raw):

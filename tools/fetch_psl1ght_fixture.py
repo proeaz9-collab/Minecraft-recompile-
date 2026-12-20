@@ -1,9 +1,9 @@
 """Fetch only pinned, public ELF build inputs for an original source fixture."""
+import argparse
 import hashlib
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from urllib.request import urlopen
-import sys
 
 SDK='https://raw.githubusercontent.com/ps3dev/PSL1GHT/bc995bd131c0979335786cde7d0d91036bf44b61/'
 GCC='https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-14.2.0/gcc/config/rs6000/'
@@ -21,8 +21,17 @@ FILES={
     'tools/sprxlinker/linker.c':'4413998d8494f03aa88185249f6de1ca75a416eb43670319e74e378b5c0a8466',
     'ppc-asm.h':'8b11598ec57f6069a628f5d625614a49d500af78671f0642e84ff0691e76172f',
 }
+AUDIO_FILES={
+    'ppu/sprx/libaudio/config.h':'547a9c225385e3b2794c06a230da3d676716138703983e3b585a426e0d5dc83c',
+    'ppu/sprx/libaudio/exports.h':'6ea815374973dd3a9d73ec121217abf1bb2f3fffb02dca15c9d8f5451e646864',
+}
 def main():
-    root=Path(sys.argv[1])
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('directory',type=Path)
+    parser.add_argument('--audio',action='store_true')
+    args=parser.parse_args()
+    root=args.directory
+    expected=FILES|AUDIO_FILES if args.audio else FILES
     def get(name):
         path=root/name
         if path.exists():data=path.read_bytes()
@@ -34,8 +43,8 @@ def main():
                     break
                 except OSError:
                     if attempt==2:raise
-        if hashlib.sha256(data).hexdigest()!=FILES[name]:raise ValueError(f'upstream digest mismatch: {name}')
+        if hashlib.sha256(data).hexdigest()!=expected[name]:raise ValueError(f'upstream digest mismatch: {name}')
         if not path.exists():
             path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
-    with ThreadPoolExecutor(max_workers=4) as ex:list(ex.map(get,FILES))
+    with ThreadPoolExecutor(max_workers=4) as ex:list(ex.map(get,expected))
 if __name__=='__main__':main()

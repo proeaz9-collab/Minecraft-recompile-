@@ -284,6 +284,25 @@ overrides. Set `HB_NUMERIC_SCANOUT_OUTPUT` to an existing absolute directory
 to retain the original ELF and raw big-endian ARGB frames. No Apple build,
 Simulator screenshot, physical device or commercial game is tested here.
 
+### Original CellAudio stereo submission
+
+`--bind-homebrew` accepts seven [public PSL1GHT libaudio imports](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/sprx/libaudio/exports.h):
+init/quit, open/start/stop/close, and `audioAddData`. The AOT stubs
+call an internal bridge; these are not LV2 syscall numbers. One stereo
+port accepts 256 interleaved, big-endian binary32 frames per contribution.
+PPC `f1` supplies the gain. The host mixes up to four contributions into
+one block per successful tick, then clips and deinterleaves to two
+48 kHz AVAudioEngine float channels. Invalid samples or mappings are
+atomic, and a late PPU fault cannot publish the block. The legacy mono
+tone is still a separate player.
+
+On Linux run `bash examples/test_psl1ght_audio.sh` with clang and the
+PowerPC cross tools. `HB_AUDIO_TEST_OUTPUT` can name an absolute scratch
+path for the 2048-byte little-endian interleaved f32 capture of the
+verified output. The portable checks do not establish audio playback,
+latency or timing on Apple. There is no shared ring, notify queue,
+surround or continuous mixer; the app plays bounded short blocks.
+
 ### Public mailbox rollback and commit in the SPU texture app
 
 This profile reuses the real iOS SPU texture host and its three-frame

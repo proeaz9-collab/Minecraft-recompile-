@@ -593,7 +593,7 @@ def main():
     ap.add_argument('--bind-sysfs',action='store_true',
                     help='bind supported sys_fs imports from a sectioned homebrew .lib.stub table offline')
     ap.add_argument('--bind-homebrew',action='store_true',
-                    help='bind the supported sys_fs, sys_io and cellGcmSys functions in sectioned ordinary ELFs')
+                    help='bind the supported sys_fs, sys_io, cellGcmSys and cellAudio functions in sectioned ordinary ELFs')
     ap.add_argument('--static-tls',action='store_true',
                     help='one statically linked local-exec TLS block in an explicit CELL OPD32 guest; no TLS runtime')
     args=ap.parse_args()

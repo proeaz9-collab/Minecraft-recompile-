@@ -11,6 +11,7 @@ typedef struct {
     uint32_t input;
     CellFs *files;
     HbPadService *pad;
+    HbAudioService *audio;
     HBRSXQueue *queue;
     HBGuestEffects pending;
 #ifdef HB_TEST_SPU
@@ -44,6 +45,9 @@ static bool consume(HBTick *tick,PpuState *s){
 static int bridge_dispatch(PpuState *s, void *context) {
     HBTick *tick=context;
     switch (s->r[11]) {
+        case HB_CA_INIT: case HB_CA_QUIT: case HB_CA_OPEN: case HB_CA_START:
+        case HB_CA_STOP: case HB_CA_CLOSE: case HB_CA_ADD:
+            return hb_audio_call(s,tick->audio,&tick->pending.pcm);
         case HB_IO_PAD_INIT: case HB_IO_PAD_READ: case HB_IO_PAD_END: {
             /* One always-present virtual pad: left stick from normalized host
              * position, Cross from the host activation sample, right stick idle. */
@@ -131,18 +135,18 @@ int hb_machine_frame(HBGuestMachine *m,uint64_t budget,uint32_t input,uint64_t *
         int opened=ppu_session_open(&m->guest);
         if(opened) { m->failure=opened; return opened; }
     }
-    HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files,.pad=&m->pad,.queue=&m->queue};
+    HBTick tick={.input=input&UINT32_C(0x0100ffff),.files=&m->files,.pad=&m->pad,.audio=&m->audio,.queue=&m->queue};
     uint64_t value;
     int rc=ppu_session_step(&m->guest,budget,&value,bridge_dispatch,&tick);
     if(rc==PPU_OK && m->queue.gcm && !consume(&tick,&m->guest.cpu))rc=PPU_SYSCALL;
-    if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->queue=(HBRSXQueue){0}; }
+    if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->audio=(HbAudioService){0}; m->queue=(HBRSXQueue){0}; }
     if(rc!=PPU_OK && rc!=PPU_YIELD) { m->failure=rc; return rc; }
     if(result) *result=value;
     if(effects) *effects=tick.pending;
     return PPU_OK;
 }
 void hb_machine_reset(HBGuestMachine *m) {
-    if(m) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->queue=(HBRSXQueue){0}; m->failure=0; }
+    if(m) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->audio=(HbAudioService){0}; m->queue=(HBRSXQueue){0}; m->failure=0; }
 }
 int hb_guest_tick(uint64_t budget, uint32_t input, uint64_t *result, HBGuestEffects *effects) {
     HBGuestMachine machine={0};

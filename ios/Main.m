@@ -50,7 +50,8 @@
     HBScene _scene;
     HBScanout _scanout;
     BOOL _showScene,_isDepthProbe;
-    AVAudioEngine *_engine; AVAudioPlayerNode *_player; AVAudioPCMBuffer *_beep;
+    AVAudioEngine *_engine; AVAudioPlayerNode *_player,*_pcmPlayer; AVAudioPCMBuffer *_beep;
+    AVAudioFormat *_pcmFormat;
     HBPointer _pointer; uint64_t _result;
     uint32_t _clearARGB, _lastInput;
     BOOL _ranInput, _showMenu;
@@ -492,6 +493,7 @@
     }
     if (_showMenu) hb_menu_update(&_menu,effects.menu_row,effects.menu_activated,_result==42);
     if (effects.wants_tone) [self playTone];
+    if (effects.pcm.contributions) [self playGuestPCM:&effects.pcm];
 #if TARGET_OS_SIMULATOR
     [self refreshSoftwareCanvas];
 #endif
@@ -503,18 +505,21 @@
     hb_machine_reset(&_machine);
 }
 - (void)suspend:(NSNotification *)unused {
-    _canvas.paused=YES; _last=0; [_player stop]; [_engine pause];
+    _canvas.paused=YES; _last=0; [_player stop]; [_pcmPlayer stop]; [_engine pause];
 }
 - (void)resume:(NSNotification *)unused { _canvas.paused=NO; _last=0; }
-- (void)playTone {
+- (BOOL)ensureAudio {
     if (!_engine) {
-        _engine=[AVAudioEngine new]; _player=[AVAudioPlayerNode new];
-        AVAudioFormat *f=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:HB_TONE_RATE channels:1];
-        [_engine attachNode:_player];
-        [_engine connect:_player to:_engine.mainMixerNode format:f];
-        _beep=[[AVAudioPCMBuffer alloc] initWithPCMFormat:f frameCapacity:HB_TONE_SAMPLES];
-        _beep.frameLength=HB_TONE_SAMPLES;
-        if (!_beep.floatChannelData || !hb_tone(_beep.floatChannelData[0],_beep.frameCapacity)) return;
+        AVAudioFormat *tone=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:HB_TONE_RATE channels:1];
+        _pcmFormat=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:HB_AUDIO_RATE channels:HB_AUDIO_CHANNELS];
+        if (!tone || !_pcmFormat) return NO;
+        _engine=[AVAudioEngine new]; _player=[AVAudioPlayerNode new]; _pcmPlayer=[AVAudioPlayerNode new];
+        [_engine attachNode:_player]; [_engine attachNode:_pcmPlayer];
+        [_engine connect:_player to:_engine.mainMixerNode format:tone];
+        [_engine connect:_pcmPlayer to:_engine.mainMixerNode format:_pcmFormat];
+        _beep=[[AVAudioPCMBuffer alloc] initWithPCMFormat:tone frameCapacity:HB_TONE_SAMPLES];
+        if (_beep.floatChannelData && hb_tone(_beep.floatChannelData[0],_beep.frameCapacity))
+            _beep.frameLength=HB_TONE_SAMPLES;
     }
     if (!_engine.isRunning) {
         NSError *err=nil;
@@ -522,10 +527,23 @@
             ![[AVAudioSession sharedInstance] setActive:YES error:&err] ||
             ![_engine startAndReturnError:&err]) {
             _guide.text=[@"Audio unavailable: " stringByAppendingString:err.localizedDescription ?: @"unknown error"];
-            return;
+            return NO;
         }
     }
+    return YES;
+}
+- (void)playTone {
+    if (![self ensureAudio] || !_beep.frameLength) return;
     [_player stop]; [_player scheduleBuffer:_beep completionHandler:nil]; [_player play];
+}
+- (void)playGuestPCM:(const HbAudioBlock *)pcm {
+    if (![self ensureAudio]) return;
+    AVAudioPCMBuffer *buffer=[[AVAudioPCMBuffer alloc] initWithPCMFormat:_pcmFormat frameCapacity:HB_AUDIO_FRAMES];
+    float *const *channels=buffer.floatChannelData;
+    if (!channels || !hb_audio_planar(pcm,channels[0],channels[1],buffer.frameCapacity)) return;
+    buffer.frameLength=HB_AUDIO_FRAMES;
+    /* Bounded short-block playback, not a physical CellAudio clock or stream. */
+    [_pcmPlayer stop]; [_pcmPlayer scheduleBuffer:buffer completionHandler:nil]; [_pcmPlayer play];
 }
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
