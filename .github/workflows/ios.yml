@@ -383,6 +383,32 @@ jobs:
             build/frame-timing-simulator/timing-result.txt
           if-no-files-found: warn
           retention-days: 7
+      - name: Build and audit the unsigned device timing IPA after Simulator smoke
+        env:
+          HB_BUILD_INFO: build/frame-timing-simulator/build-info.json
+          HB_SCENE_DEMO: '1'
+          HB_FRAME_TIMING: '1'
+          HB_FRAME_TIMING_PREPARE_ONLY: '0'
+          HB_TARGET: device
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=build/frame-timing-device
+          bash ios/build-ipa.sh "$out"
+          python3 -B ios/verify_unsigned_ipa.py "$out/HomebrewAOT-unsigned.ipa" \
+            --timing-identity build/frame-timing-simulator/frame-timing-identity.json \
+            | tee "$out/ipa-audit.json"
+          cp "$HB_BUILD_INFO" "$out/build-info.json"
+          mv "$out/HomebrewAOT-unsigned.ipa" "$out/HomebrewTiming-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomebrewTiming-iOS-arm64-unsigned
+          path: |
+            build/frame-timing-device/HomebrewTiming-unsigned.ipa
+            build/frame-timing-device/ipa-audit.json
+            build/frame-timing-device/build-info.json
+          if-no-files-found: error
+          retention-days: 7
   ipa:
     runs-on: macos-15
     timeout-minutes: 20

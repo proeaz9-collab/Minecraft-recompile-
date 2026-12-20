@@ -7,13 +7,22 @@ from pathlib import Path
 import re
 
 
-def check(report, expected_identity, pid):
-    if set(expected_identity) != {"profile","elf_sha256","mesh_sha256","scalar_runtime_sha256"}:
+TIMING_BUNDLE = "dev.homebrew.ppuaot.timing"
+TIMING_MANIFEST = "frame-timing-identity.json"
+
+
+def check_identity(expected_identity):
+    if not isinstance(expected_identity, dict) or set(expected_identity) != {
+            "profile","elf_sha256","mesh_sha256","scalar_runtime_sha256"}:
         raise ValueError("incomplete scene identity")
     if expected_identity["profile"] != "original-indexed-cell-valley-timing-v1" or any(
             not isinstance(expected_identity[k],str) or not re.fullmatch(r"[a-f0-9]{64}",expected_identity[k])
             for k in ("elf_sha256","mesh_sha256","scalar_runtime_sha256")):
         raise ValueError("wrong timing profile identity")
+
+
+def check(report, expected_identity, pid):
+    check_identity(expected_identity)
     mandatory={"app_pid":pid,"environment":"iPhone Simulator","clock":"CACurrentMediaTime",
                "preferred_fps":30,"width":256,"height":144,"warmup":60,"frames":128,
                "identity":expected_identity}

@@ -55,8 +55,11 @@ HB_SCENE_DEMO=1 HB_FRAME_TIMING=1 HB_TARGET=device \
   bash ios/build-ipa.sh build/iphone-timing
 ```
 
-This produces an unsigned device IPA; install only after ordinary authorized
-Apple development signing/provisioning. Keep a record of the exact checkout
+This produces an unsigned device IPA; alternatively download
+`HomebrewTiming-unsigned.ipa` from the separate
+`HomebrewTiming-iOS-arm64-unsigned` Actions artifact. Neither can be
+installed until it is signed and provisioned through an authorized method.
+Keep a record of the exact checkout
 and iOS version. On an iPhone 14, leave this app active and untouched until
 it says **Timing saved**. Copy the new `FrameTiming-*.json` from the app's
 Documents via [Finder File Sharing](https://support.apple.com/en-gb/119585).
@@ -86,5 +89,10 @@ with the timing switches unset (no collector symbols, extra manifest or
 file sharing), then build and launch the opt-in app in a disposable
 iPhone Simulator. The smoke check ties the JSON to the actual app PID and
 fixture identity, checks the count and ordering of measurements, and
-does not enforce a performance threshold. Passing it would not establish
-any timing on physical hardware.
+does not enforce a performance threshold. After passing that smoke check,
+the job builds the unsigned iPhoneOS ARM64 timing IPA and checks its
+separate bundle ID, absence of a signature, and original scene identity
+against the Simulator app. The artifact carries the audit and checkout
+provenance; the ordinary IPA job and artifact stay separate. Neither
+the Simulator test nor a package audit establishes any timing on
+physical hardware.

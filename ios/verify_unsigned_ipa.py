@@ -1,5 +1,6 @@
 """Verify the project's unsigned iPhoneOS package without Xcode or extraction."""
 import argparse
+import hashlib
 import json
 import plistlib
 import re
@@ -9,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 from scanout_assets import MANIFEST, identity, read_guest
+from verify_frame_timing_report import TIMING_BUNDLE, TIMING_MANIFEST, check_identity
 
 PAYLOAD = "Payload/"
 APP = PAYLOAD + "HomebrewAOT.app/"
@@ -18,6 +20,8 @@ LC_BUILD_VERSION = 0x32
 LC_CODE_SIGNATURE = 0x1D
 LC_MAIN = 0x80000028
 MAX_MEMBER = 64 * 1024 * 1024
+TIMING_MESH = "cell-valley.mesh"
+TIMING_METAL = "RSXScene.metallib"
 
 
 def read_small(archive, path, limit=128 * 1024):
@@ -65,7 +69,9 @@ def inspect_image(stream, length):
     return minimum >> 16, (minimum >> 8) & 255, minimum & 255
 
 
-def verify(ipa, scanout_elf=None):
+def verify(ipa, scanout_elf=None, *, timing_identity=None):
+    if scanout_elf is not None and timing_identity is not None:
+        raise ValueError("verify only one original guest profile at a time")
     with zipfile.ZipFile(ipa) as archive:
         entries = archive.infolist()
         if not entries or len(entries) > 128 or sum(e.file_size for e in entries) > 2 * MAX_MEMBER:
@@ -117,21 +123,50 @@ def verify(ipa, scanout_elf=None):
         elif APP + MANIFEST in seen:
             raise ValueError("scanout IPA requires --scanout-elf to verify the build identity")
 
+        if timing_identity is not None:
+            required = {APP + name for name in (TIMING_MANIFEST, TIMING_MESH, TIMING_METAL)}
+            allowed = required | {PAYLOAD, APP, APP + EXECUTABLE, APP + "Info.plist",
+                                  APP + "build-info.json"}
+            if not required <= seen or seen - allowed:
+                raise ValueError("timing IPA has missing or unexpected scene resources")
+            if identifier != TIMING_BUNDLE or info.get("UIFileSharingEnabled") is not True:
+                raise ValueError("timing IPA needs its separate bundle ID and Documents file sharing")
+            expected = json.loads(timing_identity.read_text())
+            check_identity(expected)
+            if json.loads(read_small(archive, APP + TIMING_MANIFEST)) != expected:
+                raise ValueError("packaged timing identity does not match the expected scene")
+            mesh_hash = hashlib.sha256()
+            with archive.open(APP + TIMING_MESH) as mesh:
+                for block in iter(lambda: mesh.read(128 * 1024), b""):
+                    mesh_hash.update(block)
+            if mesh_hash.hexdigest() != expected["mesh_sha256"]:
+                raise ValueError("packaged timing mesh does not match the scene identity")
+            if not archive.getinfo(APP + TIMING_METAL).file_size:
+                raise ValueError("empty timing Metal library")
+        elif APP + TIMING_MANIFEST in seen or identifier == TIMING_BUNDLE:
+            raise ValueError("timing IPA requires --timing-identity to verify the build identity")
+
         damaged = archive.testzip()
         if damaged:
             raise ValueError(f"IPA CRC failed: {damaged}")
-    return {"bundle": identifier, "platform": "iPhoneOS", "architecture": "arm64",
-            "minimum_ios": short if minimum[2] == 0 else full, "unsigned": True,
-            "scanout": scanout}
+    report = {"bundle": identifier, "platform": "iPhoneOS", "architecture": "arm64",
+              "minimum_ios": short if minimum[2] == 0 else full, "unsigned": True,
+              "scanout": scanout}
+    if timing_identity is not None:
+        report["timing_identity"] = expected
+    return report
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("ipa", type=Path)
-    p.add_argument("--scanout-elf", type=Path)
+    profile = p.add_mutually_exclusive_group()
+    profile.add_argument("--scanout-elf", type=Path)
+    profile.add_argument("--timing-identity", type=Path,
+                         help="manifest from a known original timing build")
     a = p.parse_args()
     try:
-        print(json.dumps(verify(a.ipa, a.scanout_elf), sort_keys=True))
+        print(json.dumps(verify(a.ipa, a.scanout_elf, timing_identity=a.timing_identity), sort_keys=True))
     except (KeyError, OSError, ValueError, RuntimeError, zipfile.BadZipFile, plistlib.InvalidFileException) as exc:
         p.exit(2, f"Unsigned IPA verification: {exc}\n")
 

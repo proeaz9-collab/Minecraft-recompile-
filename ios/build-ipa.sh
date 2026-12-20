@@ -365,6 +365,12 @@ if codesign -d "$app/HomebrewAOT" >/dev/null 2>&1; then echo 'Unexpected signatu
 (cd "$tmp" && /usr/bin/zip -qr HomebrewAOT-unsigned.ipa Payload)
 if [[ -n "$scanout_source" ]];then
     python3 -B ios/verify_unsigned_ipa.py "$tmp/HomebrewAOT-unsigned.ipa" --scanout-elf "$elf"
+elif [[ "$frame_timing" == 1 ]];then
+    xcrun nm -gj "$app/HomebrewAOT" > "$tmp/timing.symbols"
+    grep -Fx _hb_frame_timing_add "$tmp/timing.symbols"
+    grep -Fx _hb_frame_timing_summary "$tmp/timing.symbols"
+    python3 -B ios/verify_unsigned_ipa.py "$tmp/HomebrewAOT-unsigned.ipa" \
+        --timing-identity "$app/frame-timing-identity.json"
 else
     python3 -B ios/verify_unsigned_ipa.py "$tmp/HomebrewAOT-unsigned.ipa"
 fi

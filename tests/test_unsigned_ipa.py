@@ -1,4 +1,5 @@
 """Exercise the verifier with explicitly synthetic package structures."""
+import hashlib
 import json
 import plistlib
 import stat
@@ -12,6 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ios"))
 from scanout_assets import ELF_PREFIX, PPC64_EXEC, MANIFEST, identity
+from verify_frame_timing_report import TIMING_BUNDLE, TIMING_MANIFEST
 from verify_unsigned_ipa import APP, EXECUTABLE, verify
 
 
@@ -93,3 +95,89 @@ class UnsignedIpaTest(unittest.TestCase):
                 write_package(self.ipa, suffix=[(name, b"unexpected entry")])
                 with self.assertRaisesRegex(ValueError, "unexpected archive entry"):
                     verify(self.ipa)
+
+
+class TimingIpaTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.ipa = Path(work.name) / "synthetic-timing.ipa"
+        self.manifest = Path(work.name) / TIMING_MANIFEST
+        mesh = b"synthetic mesh"
+        self.expected = {
+            "profile": "original-indexed-cell-valley-timing-v1",
+            "elf_sha256": "a" * 64,
+            "mesh_sha256": hashlib.sha256(mesh).hexdigest(),
+            "scalar_runtime_sha256": "b" * 64,
+        }
+        self.manifest.write_text(json.dumps(self.expected))
+        self.resources = {
+            TIMING_MANIFEST: self.manifest.read_bytes(),
+            "cell-valley.mesh": mesh,
+            "RSXScene.metallib": b"synthetic data, not executable GPU code",
+        }
+
+    def package(self, image=None, resources=None, **overrides):
+        plist = {"CFBundleIdentifier": TIMING_BUNDLE, "UIFileSharingEnabled": True}
+        plist.update(overrides)
+        write_package(self.ipa, image=image, **plist, suffix=[
+            (APP + name, data)
+            for name, data in (self.resources if resources is None else resources).items()
+        ])
+
+    def audit(self):
+        return verify(self.ipa, timing_identity=self.manifest)
+
+    def test_timing_package_needs_explicit_identity_and_matches_it(self):
+        self.package()
+        with self.assertRaisesRegex(ValueError, "requires --timing-identity"):
+            verify(self.ipa)
+        report = self.audit()
+        self.assertEqual(report["bundle"], TIMING_BUNDLE)
+        self.assertEqual(report["platform"], "iPhoneOS")
+        self.assertEqual(report["architecture"], "arm64")
+        self.assertTrue(report["unsigned"])
+        self.assertEqual(report["timing_identity"], self.expected)
+
+    def test_rejects_timing_with_wrong_platform_or_signature(self):
+        for image, reason in [(make_test_image(platform=7), "not Simulator"),
+                              (make_test_image(signed=True), "code signature")]:
+            with self.subTest(reason=reason):
+                self.package(image=image)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.audit()
+        self.package(resources={**self.resources, "embedded.mobileprovision": b"fixture"})
+        with self.assertRaisesRegex(ValueError, "signing or provisioning"):
+            self.audit()
+
+    def test_timing_has_own_bundle_id_and_file_sharing(self):
+        for plist in [{"CFBundleIdentifier": "dev.homebrew.ppuaot"},
+                      {"UIFileSharingEnabled": False}]:
+            with self.subTest(plist=plist):
+                self.package(**plist)
+                with self.assertRaisesRegex(ValueError, "separate bundle ID"):
+                    self.audit()
+
+    def test_timing_rejects_wrong_expected_manifest_and_substituted_mesh(self):
+        self.package()
+        self.manifest.write_text(json.dumps({**self.expected, "elf_sha256": "c" * 64}))
+        with self.assertRaisesRegex(ValueError, "identity does not match"):
+            self.audit()
+        self.manifest.write_text(json.dumps({**self.expected, "elf_sha256": "wrong"}))
+        with self.assertRaisesRegex(ValueError, "wrong timing profile"):
+            self.audit()
+        self.manifest.write_text(json.dumps(self.expected))
+        self.package(resources={**self.resources, "cell-valley.mesh": b"different mesh"})
+        with self.assertRaisesRegex(ValueError, "mesh does not match"):
+            self.audit()
+
+    def test_timing_rejects_missing_extra_and_empty_resources(self):
+        for resources, reason in [
+            ({key: val for key, val in self.resources.items() if key != TIMING_MANIFEST}, "missing"),
+            ({**self.resources, "guest.elf": b"fixture"}, "unexpected"),
+            ({**self.resources, "RSXScene.metallib": b""}, "empty timing Metal library"),
+        ]:
+            with self.subTest(reason=reason):
+                self.package(resources=resources)
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.audit()
