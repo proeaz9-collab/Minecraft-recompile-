@@ -80,6 +80,23 @@ jobs:
         run: bash examples/test_fpu_guest.sh
       - name: Compare translated 32- and 64-bit atomics against the PowerPC64 CPU
         run: bash examples/test_ppu_reference.sh atomics
+      - name: Prepare and verify both original VMX frame fixtures on Linux
+        run: |
+          bash examples/build_psl1ght_vmx_frame.sh "$RUNNER_TEMP/original-vmx-frame"
+          for variant in day night; do
+            HB_VMX_FRAME_INPUT_DIR="$RUNNER_TEMP/original-vmx-frame/$variant" \
+              bash ios/test-vmx-frame-preparation.sh "build/vmx-portable/$variant"
+          done
+          if cmp -s build/vmx-portable/{day,night}/vmx-frame.argb; then
+            echo "Changing the VMX input resource did not change the frame." >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Original-PSL1GHT-VMX-frame-fixtures
+          path: ${{ runner.temp }}/original-vmx-frame
+          if-no-files-found: error
+          retention-days: 1
   ios-simulator:
     runs-on: macos-15
     timeout-minutes: 20
@@ -165,6 +182,46 @@ jobs:
             build/scene-ios/HomebrewAOT-unsigned.ipa
             build/scene-simulator/build-info.json
           if-no-files-found: error
+          retention-days: 7
+  ios-vmx-frame:
+    needs: compiler-abi
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record exact VMX frame Simulator provenance
+        env:
+          DISPATCH_MODEL: ${{ inputs.contributor_model }}
+          DISPATCH_EFFORT: ${{ inputs.contributor_effort }}
+        run: python3 tools/build_info.py --output build/vmx-simulator/build-info.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: Original-PSL1GHT-VMX-frame-fixtures
+          path: ${{ runner.temp }}/original-vmx-frame
+      - name: Install the PNG verification dependency
+        run: |
+          python3 -m venv "$RUNNER_TEMP/verify-vmx"
+          "$RUNNER_TEMP/verify-vmx/bin/pip" install 'Pillow==13.0.0'
+      - name: Verify day and night VMX frames in iPhone Simulator
+        run: |
+          export HB_VERIFY_PYTHON="$RUNNER_TEMP/verify-vmx/bin/python"
+          export HB_BUILD_INFO=build/vmx-simulator/build-info.json
+          for variant in day night; do
+            HB_VMX_FRAME_INPUT_DIR="$RUNNER_TEMP/original-vmx-frame/$variant" \
+              bash ios/test-vmx-frame-simulator.sh "build/vmx-simulator/$variant"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HomebrewAOT-iOS-Simulator-VMX-frames
+          path: |
+            build/vmx-simulator/build-info.json
+            build/vmx-simulator/*/vmx-frame.png
+            build/vmx-simulator/*/vmx-frame-manifest.json
+            build/vmx-simulator/*/render-result.txt
+          if-no-files-found: warn
           retention-days: 7
   ipa:
     runs-on: macos-15

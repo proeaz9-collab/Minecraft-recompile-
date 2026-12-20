@@ -322,6 +322,14 @@ installed manifest/resource and samples every expected texel in the
 freshly launched app. An actual run is still required; the portable output
 is not a Simulator screenshot or a physical iPhone test.
 
+The `ios-vmx-frame` Actions job is separate from the older menu and
+scene checks. After the Linux `compiler-abi` job checks the two portable
+frames, it passes those exact original ELF/resource directories to an
+Apple-silicon runner. The Simulator job validates the installed resource
+and rendered screenshot independently for `day` and `night`, and saves
+the two PNGs, manifests and pixel-check results. It does not build a
+VMX device IPA or run on a physical iPhone.
+
 ### Alpha cutouts: portable check, iPhone Simulator, and physical iPhone
 
 Build the original fixture with `examples/test_psl1ght.sh` and
