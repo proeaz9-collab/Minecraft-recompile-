@@ -131,6 +131,16 @@ if [[ "$marker_demo" == 1 ]];then
     entry_format=opd32;bind_homebrew=1
     python3 -B ios/marker_assets.py "$elf" "$app"
 fi
+frame_timing="${HB_FRAME_TIMING:-0}"
+frame_timing_prepare="${HB_FRAME_TIMING_PREPARE_ONLY:-0}"
+if [[ "$frame_timing" == 1 ]];then
+    if [[ "${HB_SCENE_DEMO:-0}" != 1 || -n "${HB_ELF:-}$texture_source$alpha_source$scanout_source$vmx_source$pad_av_source${HB_OPD32_ROOTS:-}" ||
+          "$spu_demo" == 1 || "$marker_demo" == 1 || "${HB_STATIC_TLS:-0}" == 1 || "${HB_SAVE_PROBE:-0}" == 1 || "$bind_sysfs" == 1 ]];then
+        echo 'Frame timing requires the standalone original indexed scene.' >&2;exit 2
+    fi
+elif [[ "$frame_timing" != 0 || "$frame_timing_prepare" == 1 ]];then
+    echo 'Frame timing preparation requires HB_FRAME_TIMING=1.' >&2;exit 2
+fi
 if [[ -z "${HB_ELF:-}$texture_source$alpha_source$scanout_source$vmx_source$pad_av_source" && "$spu_demo" != 1 ]]; then
   if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     python3 -B ios/make_scene_demo.py "$elf" --public-gcm --indexed --arrays --queue --pad-imports --imports --opd32 --fifo --streaming --asset "$app/cell-valley.mesh"
@@ -171,6 +181,26 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$frame_timing" == 1 ]];then
+    python3 -B - "$elf" "$app/cell-valley.mesh" "$app/frame-timing-identity.json" <<'FRAME_IDENTITY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+elf, mesh, out = map(Path, sys.argv[1:])
+out.write_text(json.dumps({"profile":"original-indexed-cell-valley-timing-v1",
+                 "elf_sha256":hashlib.sha256(elf.read_bytes()).hexdigest(),
+                 "mesh_sha256":hashlib.sha256(mesh.read_bytes()).hexdigest(),
+                 "scalar_runtime_sha256":hashlib.sha256(Path("runtime/ppu.c").read_bytes()).hexdigest()},
+                 sort_keys=True)+"\n")
+FRAME_IDENTITY
+    if [[ "$frame_timing_prepare" == 1 ]];then
+        mkdir "$out/frame-timing-prepared"
+        install -m 644 "$tmp/guest.c" "$elf" "$app/cell-valley.mesh" "$app/frame-timing-identity.json" "$out/frame-timing-prepared"
+        printf '%s\n' 'Prepared original frame-timing source and identity only: no Apple binary or IPA.'
+        exit 0
+    fi
+fi
 if [[ "$save_prepare" == 1 ]];then
     mkdir "$out/save-prepared"
     install -m 644 "$tmp/guest.c" "$elf" "$app/save-probe-identity.json" "$out/save-prepared"
@@ -243,6 +273,9 @@ fi
 if [[ "$save_probe" == 1 && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
     echo 'Native save-probe builds require macOS with Xcode; only preparation is available here.' >&2;exit 2
 fi
+if [[ "$frame_timing" == 1 && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
+    echo 'Native frame-timing builds require macOS with Xcode; only preparation is available here.' >&2;exit 2
+fi
 sdk="$(xcrun --sdk "$platform" --show-sdk-path)"
 cc="$(xcrun --sdk "$platform" --find clang)"
 args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
@@ -262,6 +295,10 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c ios/RSXArrays.c -o "$tmp/arrays.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXQueue.c -o "$tmp/queue.o"
 extra_objects=();bridge_flags=()
+if [[ "$frame_timing" == 1 ]];then
+    "$cc" "${args[@]}" -std=c11 -c ios/FrameTiming.c -o "$tmp/frame-timing.o"
+    extra_objects+=("$tmp/frame-timing.o")
+fi
 if [[ "$save_probe" == 1 ]];then
     "$cc" "${args[@]}" -std=c11 -c ios/GuestSave.c -o "$tmp/save.o"
     extra_objects+=("$tmp/save.o")
@@ -276,7 +313,7 @@ fi
 "$cc" "${args[@]}" ${bridge_flags[@]+"${bridge_flags[@]}"} -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
-"$cc" "${args[@]}" -DHB_SAVE_PROBE="$save_probe" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
+"$cc" "${args[@]}" -DHB_SAVE_PROBE="$save_probe" -DHB_FRAME_TIMING="$frame_timing" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
 "$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/spu.o" "$tmp/spu_elf.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/texture-host.o" "$tmp/alpha-host.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
@@ -285,7 +322,11 @@ if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     xcrun --sdk "$platform" metallib "$tmp/scene.air" -o "$app/RSXScene.metallib"
 fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
-if [[ "$save_probe" == 1 ]];then
+if [[ "$frame_timing" == 1 ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.timing "$app/Info.plist"
+    plutil -replace CFBundleDisplayName -string 'Homebrew Timing' "$app/Info.plist"
+    plutil -insert UIFileSharingEnabled -bool YES "$app/Info.plist"
+elif [[ "$save_probe" == 1 ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.saveprobe "$app/Info.plist"
     plutil -replace CFBundleDisplayName -string 'Homebrew Save Probe' "$app/Info.plist"
 elif [[ -n "$pad_av_source" ]];then

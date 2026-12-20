@@ -12,6 +12,9 @@
 #include "SPUTextureHost.h"
 #include "AlphaHost.h"
 #include "HomebrewMenu.h"
+#if HB_FRAME_TIMING
+#include "FrameTiming.h"
+#endif
 #if TARGET_OS_SIMULATOR
 #include "PadAVFixture.h"
 #include "SceneInputRoute.h"
@@ -37,6 +40,10 @@
 - (void)startFixtureIfPresent;
 - (void)advanceFixture;
 - (BOOL)playGuestPCM:(const HbAudioBlock *)pcm;
+- (BOOL)drawSceneInView:(MTKView *)view drawable:(id<CAMetalDrawable>)drawable;
+#if HB_FRAME_TIMING
+- (void)profileSceneInView:(MTKView *)view start:(CFTimeInterval)start;
+#endif
 #if TARGET_OS_SIMULATOR
 - (void)advanceMarkerProbe;
 - (void)advancePadAVProbe;
@@ -82,6 +89,11 @@
     BOOL _spuTextureDemo,_alphaDemo,_spuTextureFailed; unsigned _spuTextureStep;
     NSString *_alphaEvidenceDir,*_alphaRun,*_alphaGuestHash;
     CFTimeInterval _last;
+#if HB_FRAME_TIMING
+    HBFrameTiming _frameTiming;
+    BOOL _timingMeasuring;
+    CFTimeInterval _timingGuest;
+#endif
 }
 
 - (void)viewDidLoad {
@@ -225,7 +237,11 @@
         }
 #endif
     }
+#if HB_FRAME_TIMING
+    [self runGuestInput:hb_guest_input(.05f,.5f,false)];
+#else
     [self runGuestActivated:NO];
+#endif
 #if HB_SAVE_PROBE && TARGET_OS_SIMULATOR
     /* One operation per fresh process, through the same guest state and
      * save callback as a physical tap. Do not write the save in the harness. */
@@ -252,6 +268,9 @@
     }
 #endif
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
+#if HB_FRAME_TIMING
+    if (!dev) { _guide.text=@"Original timing fixture requires Metal.";return; }
+#endif
 #if TARGET_OS_SIMULATOR
     if ((_vmxFrameDemo || _padAVProbe) && !dev) { _status.text=@"Original fixture needs a Metal device";return; }
     if (!_vmxFrameDemo && !_padAVProbe && (!dev || [NSProcessInfo.processInfo.arguments containsObject:@"--hb-smoke-software"])) {
@@ -311,6 +330,10 @@
     _canvas.autoResizeDrawable=NO; _canvas.drawableSize=CGSizeMake(HB_WIDTH,HB_HEIGHT);
     _canvas.layer.magnificationFilter=kCAFilterNearest;
     _canvas.preferredFramesPerSecond=30; _canvas.delegate=self;
+#if HB_FRAME_TIMING
+    _canvas.userInteractionEnabled=NO;
+    _guide.text=@"Timing the original indexed scene. Leave the app active.";
+#endif
     [self.view addSubview:_canvas];
     __weak HomebrewScreen *weakSelf=self;
     _canvas.onTouch=^(CGPoint pt,BOOL began){ [weakSelf touch:pt began:began]; };
@@ -567,8 +590,14 @@
     if (_ranInput && !activated && _lastInput==input && _lastPadKey==padKey && !_machine.guest.opened) return;
     _ranInput=YES; _lastInput=input&UINT32_C(0x0000ffff); _lastPadKey=padKey;
     HBGuestEffects effects={0};
+#if HB_FRAME_TIMING
+    const CFTimeInterval guestStart=_timingMeasuring ? CACurrentMediaTime() : 0;
+#endif
     int rc=usePhysical ? hb_machine_frame_with_pad(&_machine,10000,input,pad,&_result,&effects)
                        : hb_machine_frame(&_machine,10000,input,&_result,&effects);
+#if HB_FRAME_TIMING
+    if (_timingMeasuring) _timingGuest=CACurrentMediaTime()-guestStart;
+#endif
     _status.text=rc==PPU_OK ? [NSString stringWithFormat:@"Homebrew AOT · guest result %llu",(unsigned long long)_result]
                            : [NSString stringWithFormat:@"Homebrew AOT · guest stopped (%d)",rc];
     if (rc!=PPU_OK) return;
@@ -602,6 +631,9 @@
 #endif
 }
 - (void)suspend:(NSNotification *)unused {
+#if HB_FRAME_TIMING
+    if (_frameTiming.count<HB_TIMING_FRAMES) _frameTiming=(HBFrameTiming){0};
+#endif
     _canvas.paused=YES; _last=0; [_player stop]; [_pcmPlayer stop]; [_engine pause];
 }
 - (void)resume:(NSNotification *)unused { _canvas.paused=NO; _last=0; }
@@ -687,9 +719,67 @@
 }
 #endif
 
+#if HB_FRAME_TIMING
+static NSDictionary *timing_ms(HBTimingStats s) {
+    return @{@"p50":@(s.p50),@"p95":@(s.p95),@"max":@(s.max)};
+}
+
+- (void)profileSceneInView:(MTKView *)view start:(CFTimeInterval)start {
+    /* This branch is not linked by a normal build. The same AOT bridge and
+     * scene draw path both run, with fixed alternating pad coordinates. */
+    const BOOL active=_frameTiming.count<HB_TIMING_FRAMES;
+    const uint64_t prior=_result;
+    _timingMeasuring=active;
+    _timingGuest=0;
+    [self runGuestInput:hb_guest_input(prior&1 ? .95f : .05f,.5f,false)];
+    _timingMeasuring=NO;
+    id<CAMetalDrawable> drawable=view.currentDrawable;
+    const BOOL submitted=drawable && _queue && drawable.texture.width==HB_WIDTH &&
+        drawable.texture.height==HB_HEIGHT && _showScene && _result==prior+1 &&
+        _scene.count==207 && _machine.failure==PPU_OK &&
+        [self drawSceneInView:view drawable:drawable];
+    if (!active || !hb_frame_timing_add(&_frameTiming,start,_timingGuest,
+                         submitted ? CACurrentMediaTime()-start : 0,submitted)) return;
+
+    HBTimingSummary summary;
+    if (!hb_frame_timing_summary(&_frameTiming,&summary)) return;
+    NSURL *manifestURL=[NSBundle.mainBundle URLForResource:@"frame-timing-identity" withExtension:@"json"];
+    NSData *manifest=manifestURL ? [NSData dataWithContentsOfURL:manifestURL] : nil;
+    id identity=manifest ? [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL] : nil;
+    if (![identity isKindOfClass:NSDictionary.class]) {
+        _guide.text=@"Timing identity missing; no report exported.";
+        return;
+    }
+#if TARGET_OS_SIMULATOR
+    NSString *environment=@"iPhone Simulator";
+#else
+    NSString *environment=@"iPhoneOS";
+#endif
+    NSDictionary *report=@{@"identity":identity,@"environment":environment,
+        @"ios_version":UIDevice.currentDevice.systemVersion,@"clock":@"CACurrentMediaTime",
+        @"preferred_fps":@(view.preferredFramesPerSecond),@"width":@(HB_WIDTH),@"height":@(HB_HEIGHT),
+        @"warmup":@(HB_TIMING_WARMUP),@"frames":@(summary.frames),@"submitted":@(summary.submitted),
+        @"not_submitted":@(summary.missed),@"callback_interval_ms":timing_ms(summary.interval),
+        @"guest_step_elapsed_ms":summary.submitted ? (id)timing_ms(summary.guest) : NSNull.null,
+        @"draw_to_submit_elapsed_ms":summary.submitted ? (id)timing_ms(summary.submit) : NSNull.null};
+    NSData *data=[NSJSONSerialization dataWithJSONObject:report
+                       options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:NULL];
+    NSURL *documents=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory
+                                                          inDomains:NSUserDomainMask].firstObject;
+    NSString *name=[NSString stringWithFormat:@"FrameTiming-%@.json",NSUUID.UUID.UUIDString];
+    NSURL *destination=[documents URLByAppendingPathComponent:name];
+    const BOOL saved=destination && [data writeToURL:destination options:NSDataWritingAtomic error:NULL];
+    _guide.text=saved ? [NSString stringWithFormat:@"Timing saved (%u submitted).",summary.submitted]
+                      : @"Could not export timing report.";
+}
+#endif
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView *)view {
-    CFTimeInterval now=CACurrentMediaTime(); float dt=_last?(float)(now-_last):0; _last=now;
+    CFTimeInterval now=CACurrentMediaTime();
+#if HB_FRAME_TIMING
+    [self profileSceneInView:view start:now];
+#else
+    float dt=_last?(float)(now-_last):0; _last=now;
     GCExtendedGamepad *pad=nil;
     for (GCController *gc in GCController.controllers) if ((pad=gc.extendedGamepad)) break;
     _physicalConnected=pad!=nil;
@@ -782,12 +872,13 @@
      sourceBytesPerImage:0 sourceSize:MTLSizeMake(width,height,1) toTexture:drawable.texture destinationSlice:0
         destinationLevel:0 destinationOrigin:MTLOriginMake(x,y,0)];
     [blit endEncoding]; [cmd presentDrawable:drawable]; [cmd commit];
+#endif
 }
-- (void)drawSceneInView:(MTKView *)view drawable:(id<CAMetalDrawable>)drawable {
-    if (!_scenePipeline || !_scene.count || !_sceneDepth || !_depthOff || !_lessRead || !_lessWrite) return;
+- (BOOL)drawSceneInView:(MTKView *)view drawable:(id<CAMetalDrawable>)drawable {
+    if (!_scenePipeline || !_scene.count || !_sceneDepth || !_depthOff || !_lessRead || !_lessWrite) return NO;
     id<MTLBuffer> buffer=[view.device newBufferWithLength:_scene.count*sizeof(HBMetalVertex)
         options:MTLResourceStorageModeShared];
-    if (!buffer || !hb_scene_metal_vertices(&_scene,buffer.contents,_scene.count)) return;
+    if (!buffer || !hb_scene_metal_vertices(&_scene,buffer.contents,_scene.count)) return NO;
     uint32_t argb=_clearARGB;
     id<MTLCommandBuffer> cmd=[_queue commandBuffer];
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
@@ -799,6 +890,7 @@
     pass.depthAttachment.texture=_sceneDepth;pass.depthAttachment.clearDepth=1.0;
     pass.depthAttachment.loadAction=MTLLoadActionClear;pass.depthAttachment.storeAction=MTLStoreActionDontCare;
     id<MTLRenderCommandEncoder> render=[cmd renderCommandEncoderWithDescriptor:pass];
+    if (!cmd || !render) return NO;
     [render setRenderPipelineState:_scenePipeline];
     [render setDepthStencilState:_scene.depth_test ? (_scene.depth_write ? _lessWrite : _lessRead) : _depthOff];
     [render setCullMode:MTLCullModeNone];
@@ -807,6 +899,7 @@
     [render endEncoding];
     [cmd presentDrawable:drawable];
     [cmd commit];
+    return YES;
 }
 
 @end

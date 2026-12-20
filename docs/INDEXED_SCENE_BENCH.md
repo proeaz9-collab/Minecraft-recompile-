@@ -44,3 +44,38 @@ device. Record the exact build commits, thermal conditions, and output.
 Inspect `ppu_read` under both guest execution and `hb_rsx_arrays` separately
 from renderer time; do not infer GPU FPS from the CPU microbenchmark. The
 portable benchmark and its identical frame data are not a device test.
+
+## Opt-in iPhone timing report
+
+The ordinary app is unchanged. Build the separate **Homebrew Timing** app
+from this source on a Mac with Xcode and the Metal toolchain:
+
+```sh
+HB_SCENE_DEMO=1 HB_FRAME_TIMING=1 HB_TARGET=device \
+  bash ios/build-ipa.sh build/iphone-timing
+```
+
+This produces an unsigned device IPA; install only after ordinary authorized
+Apple development signing/provisioning. Keep a record of the exact checkout
+and iOS version. On an iPhone 14, leave this app active and untouched until
+it says **Timing saved**. Copy the new `FrameTiming-*.json` from the app's
+Documents via [Finder File Sharing](https://support.apple.com/en-gb/119585).
+For a repeatable comparison, use the same phone and iOS version, matching
+fixture digests, orientation and thermal conditions, and repeat each build.
+The JSON fingerprints the original ELF, mesh and scalar runtime source.
+Do not compare a Simulator measurement with a device one.
+
+The diagnostic build alternates two fixed camera positions and requests the
+usual 30 callbacks per second. After 60 warm-up callbacks it records 128
+callback intervals, plus elapsed wall time around the guest bridge and from
+draw entry to Metal submission, for frames actually submitted. It includes
+p50/p95/max, the requested callback rate and any missing submissions. A
+background transition discards an incomplete capture. Collecting uses
+bounded arrays; report sorting and file writing happen once after sampling.
+Callback intervals are **not** actual presentation FPS; the report does not
+time GPU execution, physical controller input or Minecraft. A recording
+with zero submitted frames is not a renderer benchmark.
+
+Linux can verify the collector math with `bash ios/test-frame-timing.sh`.
+Add `HB_FRAME_TIMING_PREPARE_ONLY=1` to the build command to check the
+unchanged original guest, generated C and manifest without an Apple binary.
