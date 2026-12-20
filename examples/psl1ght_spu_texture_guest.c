@@ -38,8 +38,15 @@ static inline u32 sc(u64 op,u64 a,u64 b,u64 c,u64 d,u64 e,u64 f){
 static int setup_spu(volatile u32 *texture,u32 *group,u32 *row0,u32 *row1){
     Image im;
     const u32 red_green=0x00100400u,green_blue=0x00000826u;
+#ifdef HB_TEXTURE_MAILBOX
+    /* The workers must receive their row addresses from the live mailbox. */
+    (void)texture;
+    const Args a={{0,((u64)red_green<<32)|red_green,0,0}};
+    const Args b={{0,((u64)green_blue<<32)|green_blue,0,0}};
+#else
     const Args a={{(u64)(u32)(u64)texture<<32,((u64)red_green<<32)|red_green,0,0}};
     const Args b={{(u64)(u32)(u64)(texture+16)<<32,((u64)green_blue<<32)|green_blue,0,0}};
+#endif
     if(sc(169,2,0,0,0,0,0) || sc(170,(u64)group,2,120,0,0,0) ||
        sc(156,(u64)&im,(u64)"/app_home/texture-worker.elf",0,0,0,0))return 1;
     if(sc(172,(u64)row0,*group,0,(u64)&im,0,(u64)&a) || sc(172,(u64)row1,*group,1,(u64)&im,0,(u64)&b) ||
@@ -47,12 +54,49 @@ static int setup_spu(volatile u32 *texture,u32 *group,u32 *row0,u32 *row1){
     return 0;
 }
 
+#ifdef HB_TEXTURE_MAILBOX
+static int matches(const volatile u32 *texture,const u32 *expected){
+    return texture[0]==expected[0] && texture[1]==expected[1] &&
+           texture[16]==expected[2] && texture[17]==expected[3];
+}
+
+static int run_mailbox(u32 g,u32 row0,u32 row1,const volatile u32 *texture,
+                       const u32 *palette,unsigned reject){
+    enum { RELEASE=73 };
+    const u32 bad_state=0x8001000fu,busy=0x8001000au,sentinel=~0u;
+    u32 cause=sentinel,status=sentinel;
+    if(sc(173,g,0,0,0,0,0) ||
+       sc(190,row1,(u32)(u64)(texture+16),0,0,0,0) ||
+       sc(190,row1,reject?RELEASE+1:RELEASE,0,0,0,0) ||
+       sc(190,row0,(u32)(u64)texture,0,0,0,0) ||
+       !matches(texture,palette) ||
+       sc(178,g,(u64)&cause,(u64)&status,0,0,0)!=busy ||
+       cause!=sentinel || status!=sentinel)return 1;
+    const u32 rc=sc(190,row0,RELEASE,0,0,0,0);
+    if(reject){
+        /* The second worker has staged its first texel before rejecting the
+         * word. The entire transaction must be gone, including row 0. */
+        if(rc!=bad_state || !matches(texture,palette) ||
+           sc(178,g,(u64)&cause,(u64)&status,0,0,0)!=bad_state ||
+           sc(165,row0,(u64)&cause,0,0,0,0)!=bad_state ||
+           sc(165,row1,(u64)&status,0,0,0,0)!=bad_state)return 2;
+        return cause!=sentinel || status!=sentinel;
+    }
+    const u32 updated[4]={palette[0]+0x00100400u,palette[1]+0x00100400u,
+                          palette[2]+0x00000826u,palette[3]+0x00000826u};
+    if(rc || !matches(texture,updated) || sc(178,g,(u64)&cause,(u64)&status,0,0,0) ||
+       cause!=2 || status)return 3;
+    if(sc(165,row0,(u64)&cause,0,0,0,0) || sc(165,row1,(u64)&status,0,0,0,0))return 4;
+    return cause!=updated[0] || status!=updated[2];
+}
+#else
 static int run_spu(u32 g,u32 row0,u32 row1,const volatile u32 *texture){
     u32 cause=0,status=~0u,first=0,second=0;
     if(sc(173,g,0,0,0,0,0) || sc(178,g,(u64)&cause,(u64)&status,0,0,0) || cause!=2 || status)return 1;
     if(sc(165,row0,(u64)&first,0,0,0,0) || sc(165,row1,(u64)&second,0,0,0,0))return 2;
     return first!=texture[0] || second!=texture[16];
 }
+#endif
 
 static volatile u32 *target(Context *c,u32 out,u32 x,u32 y,u32 w,u32 h){
     volatile u32 *p=(volatile u32 *)(u64)c->current;
@@ -140,9 +184,13 @@ unsigned long _initialize(void){
     *p++=0x41d90;*p++=0xff152237;*p++=0x41d94;*p++=0xf0;
     if(flush(c,ctl,p))return 18;
     for(unsigned frame=0;frame<3;frame++){
+#ifdef HB_TEXTURE_MAILBOX
+        if(frame && run_mailbox(group,row0,row1,tex,palette[0],frame==1))return 19;
+#else
         if(frame==2)for(unsigned y=0;y<2;y++)for(unsigned x=0;x<2;x++)
             tex[y*16+x]=palette[1][y*2+x];
         if(frame && run_spu(group,row0,row1,tex))return 19;
+#endif
         if(draw_texture(c,ctl,out,to,vo))return 20;
         if(fb[2*32+4]!=tex[0] || fb[3*32+11]!=tex[1] ||
            fb[4*32+4]!=tex[16] || fb[5*32+11]!=tex[17] ||

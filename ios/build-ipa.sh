@@ -21,6 +21,17 @@ spu_demo="${HB_SPU_DEMO:-0}"
 spu_prepare="${HB_SPU_PREPARE_ONLY:-0}"
 texture_source="${HB_SPU_TEXTURE_INPUT_DIR:-}"
 texture_prepare="${HB_SPU_TEXTURE_PREPARE_ONLY:-0}"
+texture_flags=()
+case "${HB_SPU_TEXTURE_CASE:-indexed}" in
+    indexed) ;;
+    mailbox)
+        if [[ -z "$texture_source" ]];then
+            echo 'Mailbox scanout needs HB_SPU_TEXTURE_INPUT_DIR.' >&2;exit 2
+        fi
+        texture_flags=(--mailbox)
+        ;;
+    *) echo 'HB_SPU_TEXTURE_CASE must be indexed or mailbox.' >&2;exit 2 ;;
+esac
 alpha_source="${HB_ALPHA_INPUT_ELF:-}"
 alpha_prepare="${HB_ALPHA_PREPARE_ONLY:-0}"
 scanout_source="${HB_SCANOUT_INPUT_ELF:-}"
@@ -76,7 +87,7 @@ if [[ -n "$texture_source" ]];then
         echo 'SPU texture profile is restricted to its original fixture ELFs and indexed pack.' >&2;exit 2
     fi
     elf="$tmp/spu_texture.elf"; entry_format=opd32; bind_homebrew=1
-    python3 -B ios/spu_texture_assets.py prepare "$texture_source" "$tmp" "$app"
+    python3 -B ios/spu_texture_assets.py ${texture_flags[@]+"${texture_flags[@]}"} prepare "$texture_source" "$tmp" "$app"
 fi
 if [[ "$spu_prepare" == 1 && "$spu_demo" != 1 ]];then
     echo 'HB_SPU_PREPARE_ONLY requires HB_SPU_DEMO=1' >&2;exit 2
@@ -167,6 +178,9 @@ if [[ -n "$scanout_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]
 fi
 if [[ -n "$alpha_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
     echo 'Native alpha build needs macOS with Xcode. Linux can only prepare and verify the fixture.' >&2;exit 2
+fi
+if [[ -n "$texture_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
+    echo 'Native SPU texture build requires macOS with Xcode; only preparation is available here.' >&2;exit 2
 fi
 sdk="$(xcrun --sdk "$platform" --show-sdk-path)"
 cc="$(xcrun --sdk "$platform" --find clang)"

@@ -58,6 +58,7 @@
     HBGuestMachine _machine;
     NSData *_bundleMesh,*_bundleMarker,*_texturePack,*_textureWorker,*_vmxFrameResource;
     BOOL _vmxFrameDemo;
+    BOOL _spuTextureMailbox;
     BOOL _spuTextureDemo,_alphaDemo,_spuTextureFailed; unsigned _spuTextureStep;
     NSString *_alphaEvidenceDir,*_alphaRun,*_alphaGuestHash;
     CFTimeInterval _last;
@@ -126,12 +127,20 @@
     }
     NSURL *textureProfile=[NSBundle.mainBundle URLForResource:@"spu-texture-manifest" withExtension:@"json"];
     if (textureProfile) {
+        NSData *manifest=[NSData dataWithContentsOfURL:textureProfile];
+        id info=manifest ? [NSJSONSerialization JSONObjectWithData:manifest options:0 error:NULL] : nil;
+        _spuTextureMailbox=[info isKindOfClass:NSDictionary.class] &&
+             [info[@"profile"] isEqual:@"original-psl1ght-spu-mailbox-texture"];
+        if (!_spuTextureMailbox && (![info isKindOfClass:NSDictionary.class] ||
+                                    ![info[@"profile"] isEqual:@"original-psl1ght-spu-indexed-texture"])) {
+            _status.text=@"Invalid original SPU texture manifest";return;
+        }
         NSURL *packURL=[NSBundle.mainBundle URLForResource:@"texture" withExtension:@"hbpack"];
         NSURL *workerURL=[NSBundle.mainBundle URLForResource:@"texture_worker" withExtension:@"elf"];
         _texturePack=packURL ? [NSData dataWithContentsOfURL:packURL] : nil;
         _textureWorker=workerURL ? [NSData dataWithContentsOfURL:workerURL] : nil;
         if (!hb_spu_texture_mount(&_machine,_texturePack.bytes,_texturePack.length,
-                                  _textureWorker.bytes,_textureWorker.length)) {
+                                  _textureWorker.bytes,_textureWorker.length,_spuTextureMailbox)) {
             _status.text=@"Invalid original SPU texture assets";return;
         }
         _spuTextureDemo=YES;
@@ -272,7 +281,7 @@
     const unsigned frames=_alphaDemo ? HB_ALPHA_FRAMES : HB_SPU_TEXTURE_STEPS;
     if ((!_spuTextureDemo && !_alphaDemo) || _spuTextureFailed || _spuTextureStep>frames) return;
     const unsigned step=_spuTextureStep+1;
-    NSString *label=_alphaDemo ? @"ALPHA CUTOUT" : @"SPU TEXTURE";
+    NSString *label=_alphaDemo ? @"ALPHA CUTOUT" : (_spuTextureMailbox ? @"SPU MAILBOX" : @"SPU TEXTURE");
 #if TARGET_OS_SIMULATOR
     NSString *dir=NSTemporaryDirectory();
     NSString *prefix=_alphaDemo ? @"hb-alpha" : @"hb-spu-texture";
@@ -299,6 +308,7 @@
     [self refreshSoftwareCanvas];
     if (_spuTextureProbe && !_alphaDemo) {
         NSDictionary *proof=@{
+            @"profile":(_spuTextureMailbox ? @"original-psl1ght-spu-mailbox-texture" : @"original-psl1ght-spu-indexed-texture"),
             @"environment":@"iOS Simulator",@"renderer":(_softwareCanvas ? @"UIKit" : @"Metal"),
             @"app_pid":@(NSProcessInfo.processInfo.processIdentifier),@"step":@(step),
             @"ok":@((BOOL)ok),@"result":@(_result),@"failure":@(_machine.failure),

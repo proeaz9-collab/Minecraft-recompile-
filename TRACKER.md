@@ -958,3 +958,14 @@ and guard words, FIFO saturation, rollback after the second PUT, the PPU
 reservation, and the unchanged aggregate instruction budget across waits.
 The single-owner profile does not model interrupt-driven scheduling or
 concurrent groups. No Apple or game executable was used for this change.
+
+70. **Local: mailbox rollback and commit feed the native iOS texture profile.**
+The original graphics guest sends both row addresses and release commands
+through public LV2 mailbox calls. It draws its original palette, exercises
+a late rejected release without changing a single visible pixel, then
+submits a good release that changes all 32 textured pixels. Both hosts
+run the exact C staged by the iOS packager. An independent reference
+checks all 432 visible pixels and the BGRA conversion, with explicit
+rejection of wrong-profile and altered assets. The prepared Apple
+Simulator script checks installed identity and capture evidence; no new
+Simulator run, physical iPhone or commercial game was tested.

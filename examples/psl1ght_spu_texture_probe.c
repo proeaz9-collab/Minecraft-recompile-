@@ -5,13 +5,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t texel(unsigned frame,unsigned col,unsigned row,bool control,bool swapped){
+static uint32_t texel(unsigned frame,unsigned col,unsigned row,bool control,bool swapped,bool mailbox){
     static const uint32_t base[2][2][2]={
         {{0xff8a1e33u,0xff298345u},{0xff24517eu,0xff875d22u}},
         {{0xff1c668cu,0xffb44f40u},{0xff507340u,0xff472b86u}}
     };
-    const unsigned palette=(frame==2)!=swapped;
-    const uint32_t delta=frame && !(control && col) ? (row?0x00000826u:0x00100400u) : 0;
+    const unsigned palette=(!mailbox && frame==2)!=swapped;
+    const bool changed=mailbox ? frame==2 : frame!=0;
+    const uint32_t delta=changed && !(control && col) ? (row?0x00000826u:0x00100400u) : 0;
     return base[palette][row][col]+delta;
 }
 static void dump(unsigned frame,const HBScanout *b){
@@ -43,11 +44,11 @@ static void rejected(const uint8_t *pack,size_t pn,const uint8_t *spu,size_t sn,
            !e.scanout.valid && !e.has_scene && !e.has_clear);
     hb_machine_reset(&m);
 }
-static void check_frames(const uint8_t *pack,const uint8_t *worker,size_t n,bool control,bool swapped){
+static void check_frames(const uint8_t *pack,const uint8_t *worker,size_t n,bool control,bool swapped,bool mailbox){
     HBGuestMachine m={0};
-    assert(!hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,worker,n-1) && m.files.count==0);
-    assert(!hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,NULL,n) && m.files.count==0);
-    assert(hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,worker,n));
+    assert(!hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,worker,n-1,mailbox) && m.files.count==0);
+    assert(!hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,NULL,n,mailbox) && m.files.count==0);
+    assert(hb_spu_texture_mount(&m,pack,HB_SPU_TEXTURE_PACK_BYTES,worker,n,mailbox));
     {
         uint64_t r=99;HBScanout b={0};
         assert(!hb_spu_texture_step(&m,2,&r,&b) && r==99 && !b.valid && !m.guest.opened);
@@ -64,19 +65,20 @@ static void check_frames(const uint8_t *pack,const uint8_t *worker,size_t n,bool
         unsigned changed=0;
         for(unsigned y=0;y<9;y++)for(unsigned x=0;x<16;x++){
             const unsigned i=y*16+x;
-            uint32_t want=x>=4 && x<12 && y>=2 && y<6?texel(frame,(x-4)/4,(y-2)/2,control,swapped):0xff152237u;
+            uint32_t want=x>=4 && x<12 && y>=2 && y<6?texel(frame,(x-4)/4,(y-2)/2,control,swapped,mailbox):0xff152237u;
             assert(b.argb[i]==want);
             if(frame && b.argb[i]!=previous[i])changed++;
             previous[i]=b.argb[i];
         }
-        assert(changed==(frame ? (frame==1 && control ? 16u : 32u) : 0u));
+        assert(changed==(mailbox ? (frame==2 ? 32u : 0u) :
+                                  (frame ? (frame==1 && control ? 16u : 32u) : 0u)));
         const PpuSpuGroups *book=&m.guest.cpu.spu_groups;
-        assert(book->slots[0].threads==2 && !book->slots[0].awaiting_join &&
+        assert(book->slots[0].threads==2 && !book->slots[0].execution && !book->slots[0].awaiting_join &&
                !book->slots[0].ready[0].exit_ready && !book->slots[0].ready[1].exit_ready);
         assert(book->images[0].refs==2 && !book->images[0].open);
         uint64_t sample,guard;
-        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80000,4,&sample)==PPU_OK && sample==texel(frame,0,0,control,swapped));
-        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80044,4,&sample)==PPU_OK && sample==texel(frame,1,1,control,swapped));
+        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80000,4,&sample)==PPU_OK && sample==texel(frame,0,0,control,swapped,mailbox));
+        assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80044,4,&sample)==PPU_OK && sample==texel(frame,1,1,control,swapped,mailbox));
         assert(ppu_read(&m.guest.cpu,(uint64_t)m.queue.mem_base+0x80048,4,&guard)==PPU_OK && guard==0x0055ff00u);
         if(!swapped)dump(frame,&b);
     }
@@ -87,11 +89,12 @@ static void check_frames(const uint8_t *pack,const uint8_t *worker,size_t n,bool
 }
 
 int main(int argc,char **argv){
-    assert(argc==3 || (argc==4 && !strcmp(argv[3],"--no-retarget")));
-    const bool control=argc==4;
+    const bool control=argc==4 && !strcmp(argv[3],"--no-retarget");
+    const bool mailbox=argc==4 && !strcmp(argv[3],"--mailbox");
+    assert(argc==3 || control || mailbox);
     FILE *f=fopen(argv[1],"rb");assert(f);
-    uint8_t worker[HB_SPU_TEXTURE_WORKER_BYTES+1];size_t n=fread(worker,1,sizeof worker,f);
-    assert(n==HB_SPU_TEXTURE_WORKER_BYTES && feof(f) && fclose(f)==0);
+    uint8_t worker[HB_SPU_TEXTURE_MAILBOX_WORKER_BYTES+1];size_t n=fread(worker,1,sizeof worker,f);
+    assert(n==(mailbox ? HB_SPU_TEXTURE_MAILBOX_WORKER_BYTES : HB_SPU_TEXTURE_WORKER_BYTES) && feof(f) && fclose(f)==0);
     uint8_t pack[HB_SPU_TEXTURE_PACK_BYTES+1],alt[HB_SPU_TEXTURE_PACK_BYTES];
     f=fopen(argv[2],"rb");assert(f);
     assert(fread(pack,1,sizeof pack,f)==sizeof alt && feof(f) && fclose(f)==0);
@@ -108,10 +111,11 @@ int main(int argc,char **argv){
     rejected(alt,sizeof alt,worker,n,12);
     memcpy(alt,pack,sizeof alt);alt[44]=0; /* invalid alpha in second palette */
     rejected(alt,sizeof alt,worker,n,12);
-    check_frames(pack,worker,n,control,false);
+    check_frames(pack,worker,n,control,false,mailbox);
     memcpy(alt,pack,sizeof alt);
     memcpy(alt+8,pack+12,4);memcpy(alt+12,pack+8,4);
-    check_frames(alt,worker,n,control,true);
-    if(control)puts("SPU texture control: no edit at DMA pause changes 16 pixels; the indexed palette swap still changes 32.");
+    check_frames(alt,worker,n,control,true,mailbox);
+    if(mailbox)puts("Mailbox SPU texture: rollback kept all pixels, valid command changed 32, guest exit 42.");
+    else if(control)puts("SPU texture control: no edit at DMA pause changes 16 pixels; the indexed palette swap still changes 32.");
     else puts("Indexed SPU texture: two palettes change rendered pixels, swapping only offsets reverses them, and malformed packs never flip.");
 }

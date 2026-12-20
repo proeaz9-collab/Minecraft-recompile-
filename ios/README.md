@@ -284,6 +284,42 @@ overrides. Set `HB_NUMERIC_SCANOUT_OUTPUT` to an existing absolute directory
 to retain the original ELF and raw big-endian ARGB frames. No Apple build,
 Simulator screenshot, physical device or commercial game is tested here.
 
+### Public mailbox rollback and commit in the SPU texture app
+
+This profile reuses the real iOS SPU texture host and its three-frame
+verification path. Both original SPU workers receive their main-IO row
+address and release command through the public mailbox. The first
+attempt gives the second worker a wrong release word, which it reads
+after staging its first list segment. Frame two must match the
+baseline byte for byte. A correct release on the next attempt commits
+the two rows, and frame three changes exactly 32 pixels. The PPU checks
+the underlying texture bytes and exit status before flipping.
+
+On Linux, build the pinned original inputs with clang 19.1.7 and the
+PowerPC GNU binutils 2.44, then test the production staging
+path and the exact BGRA output:
+
+```bash
+bash examples/build_psl1ght_spu_mailbox_texture.sh build/spu-mailbox-inputs
+export HB_SPU_TEXTURE_INPUT_DIR="$PWD/build/spu-mailbox-inputs"
+export HB_SPU_TEXTURE_CASE=mailbox
+bash ios/test-spu-texture-preparation.sh build/spu-mailbox-portable
+```
+
+Copy those three original inputs to an Apple-silicon Mac and point
+`HB_SPU_TEXTURE_INPUT_DIR` to that directory. With Xcode, an iPhone
+Simulator and Pillow, run:
+
+```bash
+HB_SPU_TEXTURE_CASE=mailbox bash ios/test-spu-texture-simulator.sh build/spu-mailbox-simulator
+```
+
+The script verifies the installed fixture identity, exact profile on
+every progress record, three screenshots and the final guest exit.
+Portable BGRA or artificial verification canvases do not establish
+Apple rendering; only a successful Simulator run can report that.
+The ordinary indexed-texture profile remains the default.
+
 ### VMX strip filter to an iOS frame
 
 This original PSL1GHT ELF reads exactly 64 original RGBA bytes through

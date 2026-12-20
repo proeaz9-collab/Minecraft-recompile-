@@ -1,4 +1,4 @@
-"""Original SPU texture-row worker and its no-retarget negative control."""
+"""Original SPU texture-row workers: arguments or mailbox, plus no-retarget control."""
 import argparse
 from pathlib import Path
 from make_spu_run_fixture import build,il,rr
@@ -15,10 +15,11 @@ def require_channel(ch,value):
     return [rr(0xd,25,ch),ai(25,25,-value),(0x100<<21)|(2<<7)|25,0xffffffff]
 
 
-def encode(retarget):
+def encode(retarget, mailbox=False):
     # Argument 0 supplies a 32-bit EA in its preferred word. Argument 1
     # contains two corresponding color additions (and two zero lanes).
-    code = [
+    code = [rr(0xd,3,29)] if mailbox else []  # Receive row EA instead of an argument.
+    code += [
         il(7,0x100),rr(0x10d,7,16),rr(0x10d,3,18),
         il(8,16),rr(0x10d,8,19),il(9,1),rr(0x10d,9,20),il(10,0x40),rr(0x10d,10,21),
         rr(0x1a0,11,7),rr(0xc0,11,11,4),rr(0x120,11,7),rr(0x120,11,7,1),
@@ -32,6 +33,8 @@ def encode(retarget):
     code += require_channel(0,2) + require_channel(25,2) + [
         rr(0x10d,26,2),rr(0x10d,26,22),rr(0x10d,27,23),
     ] + require_channel(24,0)
+    if mailbox:
+        code += require_channel(29,73)  # Release only after the first PUT segment staged.
     code += [
         il(21,4),ai(24,3,4),rr(0x1f6,22,19,8),shufb(20,21,20,22),
         rr(0x1f6,22,19,12),shufb(20,24,20,22),
@@ -44,6 +47,8 @@ def encode(retarget):
 if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
-    parser.add_argument('--no-retarget',action='store_true')
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--no-retarget',action='store_true')
+    mode.add_argument('--mailbox',action='store_true')
     args=parser.parse_args()
-    args.output.write_bytes(build(encode(not args.no_retarget)))
+    args.output.write_bytes(build(encode(not args.no_retarget, args.mailbox)))

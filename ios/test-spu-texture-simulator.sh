@@ -7,6 +7,12 @@ out="${1:-build/spu-texture-simulator}"
 renderer="${HB_SPU_TEXTURE_RENDERER:-Metal}"
 verify="${HB_VERIFY_PYTHON:-python3}"
 args=(--hb-spu-texture-test)
+flags=()
+case "${HB_SPU_TEXTURE_CASE:-indexed}" in
+    indexed) ;;
+    mailbox) flags=(--mailbox) ;;
+    *) echo 'HB_SPU_TEXTURE_CASE must be indexed or mailbox.' >&2;exit 2 ;;
+esac
 case "$renderer" in
   Metal) ;;
   UIKit) args+=(--hb-smoke-software) ;;
@@ -49,7 +55,7 @@ xcrun simctl terminate "$device" "$bundle" >/dev/null 2>&1 || true
 xcrun simctl install "$device" "$out/HomebrewAOT.app"
 data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 app="$(xcrun simctl get_app_container "$device" "$bundle" app)"
-"$verify" -B ios/spu_texture_assets.py verify "$fixture/spu_texture.elf" "$app"
+"$verify" -B ios/spu_texture_assets.py ${flags[@]+"${flags[@]}"} verify "$fixture/spu_texture.elf" "$app"
 cp "$app/spu-texture-manifest.json" "$out/"
 mkdir -p "$data/tmp"
 for step in 1 2 3 4;do rm -f "$data/tmp/hb-spu-texture-step-$step" "$data/tmp/hb-spu-texture-proof-$step.json";done
@@ -63,11 +69,11 @@ for step in 1 2 3 4; do
     log="$out/proof-check-$step.txt"
     for ((tries=0;tries<20;tries++));do
         sleep .5
-        if [[ ! -f "$proof" ]] || ! "$verify" -B ios/verify_spu_texture_screenshot.py proof "$proof" "$step" "$pid" "$renderer" >"$log" 2>&1;then continue;fi
+        if [[ ! -f "$proof" ]] || ! "$verify" -B ios/verify_spu_texture_screenshot.py ${flags[@]+"${flags[@]}"} proof "$proof" "$step" "$pid" "$renderer" >"$log" 2>&1;then continue;fi
         if ((step<4));then
             img="$out/spu-texture-$step.png"
             if ! xcrun simctl io "$device" screenshot "$img" ||
-               ! "$verify" -B ios/verify_spu_texture_screenshot.py pixels "$img" "$step" >"$log" 2>&1;then continue;fi
+               ! "$verify" -B ios/verify_spu_texture_screenshot.py ${flags[@]+"${flags[@]}"} pixels "$img" "$step" >"$log" 2>&1;then continue;fi
         fi
         cp "$proof" "$out/"
         ok=true;break
@@ -78,4 +84,5 @@ for step in 1 2 3 4; do
         exit 1
     fi
 done
-printf 'Original SPU DMA texture: three iPhone Simulator frames (%s), 1728 screenshot samples, exit 42.\n' "$renderer" | tee "$out/render-result.txt"
+printf 'Original SPU DMA texture (%s): three iPhone Simulator frames (%s), 1728 screenshot samples, exit 42.\n' \
+    "${HB_SPU_TEXTURE_CASE:-indexed}" "$renderer" | tee "$out/render-result.txt"

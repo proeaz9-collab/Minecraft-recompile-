@@ -1,9 +1,9 @@
 #include "SPUTextureHost.h"
 
 bool hb_spu_texture_mount(HBGuestMachine *m,const void *pack,size_t pack_bytes,
-                          const void *worker,size_t worker_bytes){
+                          const void *worker,size_t worker_bytes,bool mailbox){
     if(!m || m->guest.opened || pack_bytes!=HB_SPU_TEXTURE_PACK_BYTES ||
-       worker_bytes!=HB_SPU_TEXTURE_WORKER_BYTES)return false;
+       worker_bytes!=(mailbox ? HB_SPU_TEXTURE_MAILBOX_WORKER_BYTES : HB_SPU_TEXTURE_WORKER_BYTES))return false;
     CellFs fs=m->files;
     if(!cell_fs_mount(&fs,"/app_home/packs/texture.hbpack",pack,pack_bytes) ||
        !cell_fs_mount(&fs,"/app_home/texture-worker.elf",worker,worker_bytes))return false;
