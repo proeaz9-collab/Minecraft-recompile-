@@ -1010,3 +1010,13 @@ separate screenshot and process evidence. The pad A/V job also verifies
 native app-generated PCM and distinguishes scheduling from audible output.
 Only the Linux producer and offline checks ran here; no Apple, GitHub
 Actions or physical device was used for this checkpoint.
+
+### Save/relaunch: one original homebrew slot (local)
+- Original public `sys_fs` fixture writes a bounded record with a seek-created
+  zero gap; independently launched hosts restore counts 1 and 2 from the same
+  private host file. ARM64/QEMU and x86-64 recover the identical 16 bytes.
+- A staged write held across a frame followed by a guest fault preserves the
+  previous file. Redirection through a host symbolic link is refused.
+- The dedicated Apple profile uses app-private Application Support. Linux
+  verifies preparation and persistence, not Apple installation, phone
+  gameplay, the PS3 savedata library or Minecraft world saves.

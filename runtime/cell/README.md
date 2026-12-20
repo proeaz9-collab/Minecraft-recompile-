@@ -152,3 +152,10 @@ dot entries, writes, device mounts and resolution to host paths are not
 implemented. File open supports only flag
 zero and no auxiliary arguments. Closing/resetting a
 session drops handles but preserves its host-provided mount definitions.
+
+An opt-in host may attach a single bounded save slot alongside the immutable
+mounts. The public `sysFsWrite` import dispatches to LV2 803; only the exact
+save path and one descriptor may write. The slot supports read, write,
+seek, stat/fstat, create/exclusive create and truncation, but not directory
+mutation or arbitrary paths. Uncommitted bytes are abandoned on faults or
+session reset. See [the iOS save/relaunch probe](../../ios/README.md#original-homebrew-saverelaunch-probe).

@@ -146,6 +146,7 @@ int hb_machine_frame_with_pad(HBGuestMachine *m,uint64_t budget,uint32_t input,
     uint64_t value;
     int rc=ppu_session_step(&m->guest,budget,&value,bridge_dispatch,&tick);
     if(rc==PPU_OK && m->queue.gcm && !consume(&tick,&m->guest.cpu))rc=PPU_SYSCALL;
+    if(!cell_fs_finish_step(&m->files,rc==PPU_OK || rc==PPU_YIELD))rc=PPU_STATE;
     if(rc!=PPU_YIELD) { ppu_session_close(&m->guest); cell_fs_close_all(&m->files); m->pad=(HbPadService){0}; m->audio=(HbAudioService){0}; m->queue=(HBRSXQueue){0}; }
     if(rc!=PPU_OK && rc!=PPU_YIELD) { m->failure=rc; return rc; }
     if(result) *result=value;

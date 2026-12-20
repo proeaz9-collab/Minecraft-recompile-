@@ -389,7 +389,7 @@ int ppu_lv2_dispatch(PpuState *s, void *context) {
         case 172: err=spu_thread_prepare(s);break;
         case 190: err=write_mailbox(&s->spu_groups,s->r[3],(uint32_t)s->r[4]);break;
         case 169: case 170: case 171: case 173: case 178: case 179: case 180: err=spu_groups_call(s);break;
-        case 801: case 802: case 804: case 805: case 806: case 807:
+        case 801: case 802: case 803: case 804: case 805: case 806: case 807:
         case 808: case 809: case 818: err=cell_fs_call(s,context); break;
         case 348: err=allocate(s,s->r[3],s->r[4],s->r[5]); break;
         case 349: err=release(s,s->r[3]); break;

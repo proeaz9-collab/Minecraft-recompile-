@@ -137,6 +137,21 @@ if [[ -z "${HB_ELF:-}$texture_source$alpha_source$scanout_source$vmx_source$pad_
     entry_format=opd32; bind_homebrew=1
   else python3 -B ios/make_bridge_demo.py "$elf" --mode menu; fi
 fi
+save_probe="${HB_SAVE_PROBE:-0}"
+save_prepare="${HB_SAVE_PREPARE_ONLY:-0}"
+if [[ "$save_prepare" == 1 && "$save_probe" != 1 ]];then
+    echo 'HB_SAVE_PREPARE_ONLY requires HB_SAVE_PROBE=1.' >&2;exit 2
+fi
+if [[ "$save_probe" == 1 ]];then
+    if [[ -z "${HB_ELF:-}" || -n "$texture_source$alpha_source$scanout_source$vmx_source$pad_av_source${HB_OPD32_ROOTS:-}" ||
+          "$spu_demo" == 1 || "$marker_demo" == 1 || "${HB_SCENE_DEMO:-0}" == 1 ||
+          "${HB_STATIC_TLS:-0}" == 1 || "$bind_homebrew" == 1 ]];then
+        echo 'Save probe needs a separate original readable ELF.' >&2;exit 2
+    fi
+    entry_format=opd32;bind_sysfs=1
+elif [[ "$save_probe" != 0 ]];then
+    echo 'HB_SAVE_PROBE must be 0 or 1.' >&2;exit 2
+fi
 translate_options=(--entry-format "$entry_format")
 if [[ "${HB_STATIC_TLS:-0}" == 1 ]]; then translate_options+=(--static-tls); fi
 if [[ "$bind_homebrew" == 1 ]]; then translate_options+=(--bind-homebrew); fi
@@ -147,6 +162,12 @@ if [[ -n "${HB_OPD32_ROOTS:-}" ]]; then
     for root_addr in "${roots[@]}"; do translate_options+=(--opd32-root "$root_addr"); done
 fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
+if [[ "$save_prepare" == 1 ]];then
+    mkdir "$out/save-prepared"
+    install -m 644 "$tmp/guest.c" "$elf" "$out/save-prepared"
+    printf '%s\n' 'Prepared save probe C and original ELF only: no Apple binary or IPA.'
+    exit 0
+fi
 if [[ "$pad_av_prepare" == 1 ]];then
     mkdir "$out/pad-av-prepared"
     install -m 644 "$tmp/guest.c" "$app/pad-av-manifest.json" "$out/pad-av-prepared"
@@ -210,6 +231,9 @@ fi
 if [[ -n "$pad_av_source" && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
     echo 'Native pad A/V needs Apple-silicon macOS with Xcode; not run.' >&2;exit 2
 fi
+if [[ "$save_probe" == 1 && ("$(uname -s)" != Darwin || ! -x /usr/bin/xcrun) ]];then
+    echo 'Native save-probe builds require macOS with Xcode; only preparation is available here.' >&2;exit 2
+fi
 sdk="$(xcrun --sdk "$platform" --show-sdk-path)"
 cc="$(xcrun --sdk "$platform" --find clang)"
 args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
@@ -229,6 +253,10 @@ args=(-target "$target" -isysroot "$sdk" -O2 -I runtime -I runtime/cell -I ios)
 "$cc" "${args[@]}" -std=c11 -c ios/RSXArrays.c -o "$tmp/arrays.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXQueue.c -o "$tmp/queue.o"
 extra_objects=();bridge_flags=()
+if [[ "$save_probe" == 1 ]];then
+    "$cc" "${args[@]}" -std=c11 -c ios/GuestSave.c -o "$tmp/save.o"
+    extra_objects+=("$tmp/save.o")
+fi
 if [[ "$spu_demo" == 1 ]];then
     bridge_flags=(-DHB_TEST_SPU)
     for unit in hb_spu_job;do
@@ -239,7 +267,7 @@ fi
 "$cc" "${args[@]}" ${bridge_flags[@]+"${bridge_flags[@]}"} -std=c11 -c ios/GuestBridge.c -o "$tmp/bridge.o"
 "$cc" "${args[@]}" -std=c11 -c ios/RSXScene.c -o "$tmp/scene.o"
 "$cc" "${args[@]}" -std=c11 -c ios/HomebrewMenu.c -o "$tmp/menu.o"
-"$cc" "${args[@]}" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
+"$cc" "${args[@]}" -DHB_SAVE_PROBE="$save_probe" -fobjc-arc -fblocks -c ios/Main.m -o "$tmp/app.o"
 "$cc" "${args[@]}" ${extra_objects[@]+"${extra_objects[@]}"} "$tmp/guest.o" "$tmp/ppu.o" "$tmp/lv2.o" "$tmp/dispatch.o" "$tmp/spu.o" "$tmp/spu_elf.o" "$tmp/fs.o" "$tmp/pad.o" "$tmp/ppu-pad.o" "$tmp/surface.o" "$tmp/texture-host.o" "$tmp/alpha-host.o" "$tmp/rsx.o" "$tmp/bridge.o" "$tmp/queue.o" "$tmp/arrays.o" "$tmp/menu.o" "$tmp/scene.o" "$tmp/app.o" \
     -framework Foundation -framework UIKit -framework CoreGraphics -framework GameController \
     -framework QuartzCore -framework Metal -framework MetalKit -framework AVFoundation -o "$app/HomebrewAOT"
@@ -248,7 +276,10 @@ if [[ "${HB_SCENE_DEMO:-0}" == 1 ]]; then
     xcrun --sdk "$platform" metallib "$tmp/scene.air" -o "$app/RSXScene.metallib"
 fi
 plutil -convert binary1 -o "$app/Info.plist" ios/Info.plist
-if [[ -n "$pad_av_source" ]];then
+if [[ "$save_probe" == 1 ]];then
+    plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.saveprobe "$app/Info.plist"
+    plutil -replace CFBundleDisplayName -string 'Homebrew Save Probe' "$app/Info.plist"
+elif [[ -n "$pad_av_source" ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.padav "$app/Info.plist"
     plutil -replace CFBundleDisplayName -string 'Homebrew Pad A/V' "$app/Info.plist"
 elif [[ -n "$alpha_source" ]];then

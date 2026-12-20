@@ -6,6 +6,9 @@
 #include <TargetConditionals.h>
 #include "HostSurface.h"
 #include "GuestBridge.h"
+#if HB_SAVE_PROBE
+#include "GuestSave.h"
+#endif
 #include "SPUTextureHost.h"
 #include "AlphaHost.h"
 #include "HomebrewMenu.h"
@@ -67,6 +70,9 @@
     BOOL _ranInput, _showMenu;
     HBMenu _menu;
     HBGuestMachine _machine;
+#if HB_SAVE_PROBE
+    HBSaveDirectory *_saveDirectory;
+#endif
     NSData *_bundleMesh,*_bundleMarker,*_texturePack,*_textureWorker,*_vmxFrameResource;
     BOOL _vmxFrameDemo;
     BOOL _spuTextureMailbox;
@@ -119,6 +125,16 @@
     _guide.font=[UIFont systemFontOfSize:14];
     _pointer=(HBPointer){.5f,.5f,false}; _clearARGB=0xff142035u;
     _guide.text=@"Tap a row, or move the gamepad stick and press A.";
+#if HB_SAVE_PROBE
+    NSFileManager *manager=NSFileManager.defaultManager;
+    NSURL *support=[manager URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
+                         appropriateForURL:nil create:YES error:NULL];
+    NSURL *slot=[support URLByAppendingPathComponent:@"HomebrewAOT-SaveProbe" isDirectory:YES];
+    if (slot && [manager createDirectoryAtURL:slot withIntermediateDirectories:YES attributes:nil error:NULL])
+        _saveDirectory=hb_save_open(&_machine.files,slot.fileSystemRepresentation);
+    if (!_saveDirectory) { _status.text=@"Homebrew save storage unavailable";return; }
+    _guide.text=@"Tap to save the next count. Close and reopen to check it.";
+#endif
     NSURL *meshURL=[NSBundle.mainBundle URLForResource:@"cell-valley" withExtension:@"mesh"];
     if(meshURL) {
         _bundleMesh=[NSData dataWithContentsOfURL:meshURL];
@@ -534,6 +550,9 @@
     [_markerTimer invalidate]; [_spuTextureTimer invalidate];
 #endif
     hb_machine_reset(&_machine);
+#if HB_SAVE_PROBE
+    hb_save_close(_saveDirectory);
+#endif
 }
 - (void)suspend:(NSNotification *)unused {
     _canvas.paused=YES; _last=0; [_player stop]; [_pcmPlayer stop]; [_engine pause];

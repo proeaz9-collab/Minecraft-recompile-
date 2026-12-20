@@ -625,3 +625,45 @@ imports/instructions, serial SPU groups/DMA and the small GCM/RSX subset are
 not a complete game runtime. Only a lawful input trace could identify the
 missing title-specific operations. A real Apple target is independently
 required to validate iOS presentation.
+
+### Original homebrew save/relaunch probe
+
+The opt-in save build hosts one virtual guest file:
+`/dev_hdd0/home/00000001/savedata/HOMEBREWAOT/state.bin` (64 KiB max).
+The host selects its own `Application Support/HomebrewAOT-SaveProbe`
+directory inside the app container. Guest paths never become host paths;
+`/app_home` assets remain read-only, and the default unsigned IPA does
+not enable storage. This is **not** the system PS3 savedata utility,
+a general writable drive or proof of Minecraft world saving.
+
+With the pinned public PSL1GHT/PPC compiler tools and a C compiler:
+
+    mkdir -p build/save-fixture
+    HB_SAVE_OUTPUT="$PWD/build/save-fixture" bash examples/test_psl1ght_save.sh
+    HB_ELF="$PWD/build/save-fixture/save.elf" HB_SAVE_PROBE=1 HB_SAVE_PREPARE_ONLY=1 \
+      bash ios/build-ipa.sh build/save-prep
+
+The first command compiles original PowerPC and runs a test of separate
+processes using the iOS build's C save backend. It checks a missing slot,
+sparse bytes after seek, a subsequent process restoring counts 1 and 2,
+oversized/inaccessible writes, a guest fault after an open writer yielded,
+and refusal to write past a wrong backing file. The resulting ELF and
+fixture data are not a saved world, and the latter is not bundled.
+The second command only prepares the translated app input.
+
+On macOS with Xcode, omit `HB_SAVE_PREPARE_ONLY` to build. Set
+`HB_TARGET=simulator` for the separate Simulator app, or `HB_TARGET=device`
+for an **unsigned** iPhoneOS IPA. For a physical test, install the app
+after authorized Apple signing and provisioning. Start with a fresh save
+container: the app should show guest result **0**. Tap the framebuffer
+once, check **1**, terminate the app without deleting it, then start a
+new process and confirm **1** before tapping again. Repeat for **2**.
+Do not count a resume from background or a Simulator run as a device run.
+
+One open save descriptor is supported. Closing the writer makes the
+staged bytes eligible for replacement on a successful frame or normal
+return; a fault before that boundary preserves the previous file. The
+backend syncs the temporary file before an atomic same-directory rename
+and attempts to sync the directory. This proves ordinary restart behavior,
+not durability after power loss. Unsupported flags and paths do not
+grant any access to host files.

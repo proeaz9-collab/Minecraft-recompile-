@@ -3,6 +3,9 @@
 #include <string.h>
 
 #define E_ARG   UINT32_C(0x80010002)
+#define E_BUSY  UINT32_C(0x8001000a)
+#define E_EXIST UINT32_C(0x80010014)
+#define E_FBIG  UINT32_C(0x80010020)
 #define E_NOENT UINT32_C(0x80010006)
 #define E_FAULT UINT32_C(0x8001000d)
 #define E_ROFS  UINT32_C(0x80010026)
@@ -12,7 +15,8 @@
 #define E_ISDIR  UINT32_C(0x80010012)
 #define E_LONG  UINT32_C(0x80010034)
 #define PATH_CAP 128
-enum { DIR_HANDLE=CELL_FS_ASSETS+1, DIRENT_BYTES=258 };
+enum { DIR_HANDLE=CELL_FS_ASSETS+1, SAVE_HANDLE, DIRENT_BYTES=258 };
+enum { FS_ACCMODE=3, FS_CREAT=0100, FS_EXCL=0200, FS_TRUNC=01000 };
 static const char root[]="/app_home/";
 
 static int asset_name(const char *name) {
@@ -45,7 +49,32 @@ int cell_fs_mount(CellFs *fs,const char *name,const void *bytes,size_t length) {
     return 1;
 }
 void cell_fs_close_all(CellFs *fs) {
-    if(fs) memset(fs->fd,0,sizeof fs->fd);
+    if(fs){
+        memset(fs->fd,0,sizeof fs->fd);
+        if(fs->save)fs->save->pending=false;
+    }
+}
+bool cell_fs_finish_step(CellFs *fs,bool success){
+    CellSaveSlot *slot=fs ? fs->save : NULL;
+    if(!slot || !slot->pending)return true;
+    if(!success){slot->pending=false;return true;}
+    for(unsigned i=0;i<CELL_FS_FDS;i++)
+        if(fs->fd[i].asset==SAVE_HANDLE && fs->fd[i].access)return true;
+    slot->pending=false;
+    if(!slot->flush || !slot->flush(slot->context,slot->staged,slot->pending_length))return false;
+    memcpy(slot->stable,slot->staged,slot->pending_length);
+    slot->length=slot->pending_length;
+    slot->exists=true;
+    return true;
+}
+static size_t save_length(const CellSaveSlot *slot){
+    return slot->pending ? slot->pending_length : slot->length;
+}
+static void begin_save(CellSaveSlot *slot){
+    if(slot->pending)return;
+    memcpy(slot->staged,slot->stable,slot->length);
+    slot->pending_length=slot->length;
+    slot->pending=true;
 }
 
 static uint32_t guest_path(PpuState *s,uint64_t address,char path[PATH_CAP]){
@@ -115,8 +144,32 @@ static uint32_t open_handle(PpuState *s,CellFs *fs,uint64_t out,CellFsHandle han
     return E_MFILE;
 }
 
+static uint32_t open_save(PpuState *s,CellFs *fs){
+    CellSaveSlot *slot=fs->save;
+    const uint64_t flags=s->r[4];
+    const unsigned mode=(unsigned)flags&FS_ACCMODE;
+    const bool exists=slot->exists || slot->pending;
+    if(s->r[7] || s->r[8] || (flags&~(uint64_t)(FS_ACCMODE|FS_CREAT|FS_EXCL|FS_TRUNC)) ||
+       mode==FS_ACCMODE || (!mode && flags) || ((flags&FS_EXCL) && !(flags&FS_CREAT)))return E_ARG;
+    if(exists && (flags&FS_EXCL))return E_EXIST;
+    if(!exists && !(flags&FS_CREAT))return E_NOENT;
+    for(unsigned i=0;i<CELL_FS_FDS;i++)
+        if(fs->fd[i].asset==SAVE_HANDLE)return E_BUSY;
+    const uint32_t err=open_handle(s,fs,s->r[5],(CellFsHandle){.asset=SAVE_HANDLE,.access=mode});
+    if(!err && (!exists || (flags&FS_TRUNC))){
+        begin_save(slot);
+        slot->pending_length=0;
+    }
+    return err;
+}
 static uint32_t open_file(PpuState *s,CellFs *fs) {
     if(!s->r[3] || s->r[3]>UINT32_MAX || !s->r[5] || !ppu_writable(s,s->r[5],4))return E_FAULT;
+    if(fs && fs->save){
+        char path[PATH_CAP];
+        const uint32_t path_err=guest_path(s,s->r[3],path);
+        if(path_err)return path_err;
+        if(!strcmp(path,CELL_SAVE_PATH))return open_save(s,fs);
+    }
     if(s->r[4])return E_ROFS;
     if(s->r[7] || s->r[8])return E_ARG;
     const CellAsset *a=NULL;
@@ -175,12 +228,12 @@ static uint32_t read_directory(PpuState *s,CellFs *fs,size_t k){
 
 static uint32_t seek_file(PpuState *s,CellFs *fs,size_t k) {
     const uint64_t delta=s->r[4], whence=s->r[5], out=s->r[6];
-    const CellAsset *a=&fs->assets[fs->fd[k].asset-1];
+    const unsigned asset=fs->fd[k].asset;
     uint64_t base, offset;
     switch(whence) {
         case 0: base=0; break;
         case 1: base=fs->fd[k].offset; break;
-        case 2: base=a->length; break;
+        case 2: base=asset==SAVE_HANDLE ? save_length(fs->save) : fs->assets[asset-1].length; break;
         default: return E_ARG;
     }
     /* r4 holds the two's-complement guest s64. Avoid host signed overflow
@@ -202,30 +255,69 @@ static void stat_field(uint8_t *out,size_t width,uint64_t value) {
     while(width){out[--width]=(uint8_t)value;value>>=8;}
 }
 
-static uint32_t stat_entry(PpuState *s,const CellAsset *a,uint64_t out) {
+static uint32_t stat_entry(PpuState *s,uint32_t mode,size_t length,uint64_t out) {
     /* sysFSStat is a 52-byte PPU record, not the host's struct stat.
-       UID, GID and timestamps of immutable mounted assets are synthetic. */
+       UID, GID and timestamps of mounted files are synthetic. */
     uint8_t stat[52]={0};
-    stat_field(stat,4,a ? 0100444 : 040555); /* immutable file or virtual directory */
-    stat_field(stat+36,8,a ? a->length : 0);
+    stat_field(stat,4,mode);
+    stat_field(stat+36,8,length);
     stat_field(stat+44,8,4096); /* virtual preferred block size */
     if(!out || ppu_store_bytes(s,out,stat,sizeof stat)!=PPU_OK)return E_FAULT;
     return 0;
 }
 
+static uint32_t write_save(PpuState *s,CellFs *fs,CellFsHandle *h){
+    const uint64_t buf=s->r[4],want=s->r[5],count=s->r[6],off=h->offset;
+    if(!count || !ppu_writable(s,count,8))return E_FAULT;
+    uint32_t error=0;
+    if(!h->access)error=E_BADFD;
+    else if(want && (off>CELL_SAVE_CAP || want>CELL_SAVE_CAP-off))error=E_FBIG;
+    else if(want && (!buf || buf>UINT32_MAX || (buf<count+8 && count<buf+want)))error=E_FAULT;
+    else if(want){
+        CellSaveSlot *slot=fs->save;
+        const bool was_pending=slot->pending;
+        begin_save(slot);
+        if(ppu_load_bytes(s,buf,slot->staged+(size_t)off,(size_t)want)!=PPU_OK){
+            slot->pending=was_pending;
+            error=E_FAULT;
+        }else{
+            if(off>slot->pending_length)
+                memset(slot->staged+slot->pending_length,0,(size_t)off-slot->pending_length);
+            h->offset+=want;
+            if(h->offset>slot->pending_length)slot->pending_length=(size_t)h->offset;
+        }
+    }
+    (void)ppu_write(s,count,8,error ? 0 : want);
+    return error;
+}
 uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
     if(s->r[11]==801)return open_file(s,fs);
     if(s->r[11]==805)return open_directory(s,fs);
     if(s->r[11]==808) {
+        char path[PATH_CAP];
+        const uint32_t path_err=guest_path(s,s->r[3],path);
+        if(path_err)return path_err;
+        if(fs && fs->save && !strcmp(path,CELL_SAVE_PATH)){
+            if(!fs->save->exists && !fs->save->pending)return E_NOENT;
+            return stat_entry(s,0100600,save_length(fs->save),s->r[4]);
+        }
         CellFsHandle h;
-        const uint32_t err=guest_lookup(s,fs,s->r[3],&h);
+        const uint32_t err=lookup(fs,path,&h);
         if(err)return err;
-        return stat_entry(s,h.asset==DIR_HANDLE ? NULL : &fs->assets[h.asset-1],s->r[4]);
+        return h.asset==DIR_HANDLE ? stat_entry(s,040555,0,s->r[4])
+            : stat_entry(s,0100444,fs->assets[h.asset-1].length,s->r[4]);
     }
     uint64_t fd=s->r[3],buf=s->r[4],want=s->r[5],count_out=s->r[6];
     const bool in_table=fs && fd>=3 && fd<3+CELL_FS_FDS;
     const unsigned asset=in_table ? fs->fd[fd-3].asset : 0;
     const bool good=asset && asset<=fs->count;
+    const bool save=asset==SAVE_HANDLE && fs->save;
+    if(s->r[11]==803){
+        if(save)return write_save(s,fs,&fs->fd[fd-3]);
+        if(!count_out || !ppu_writable(s,count_out,8))return E_FAULT;
+        (void)ppu_write(s,count_out,8,0);
+        return good ? E_ROFS : E_BADFD;
+    }
     if(s->r[11]==806 || s->r[11]==807) {
         if(asset!=DIR_HANDLE)return E_BADFD;
         if(s->r[11]==806)return read_directory(s,fs,(size_t)(fd-3));
@@ -233,27 +325,36 @@ uint32_t cell_fs_call(PpuState *s,CellFs *fs) {
         return 0;
     }
     if(s->r[11]==804) {
-        if(!good)return E_BADFD;
-        fs->fd[fd-3].asset=0;
+        if(!good && !save)return E_BADFD;
+        fs->fd[fd-3]=(CellFsHandle){0};
         return 0;
     }
-    if(s->r[11]==818)return good ? seek_file(s,fs,(size_t)(fd-3)) : E_BADFD;
-    if(s->r[11]==809)return good || asset==DIR_HANDLE ?
-        stat_entry(s,good ? &fs->assets[asset-1] : NULL,buf) : E_BADFD;
+    if(s->r[11]==818)return (good || save) ? seek_file(s,fs,(size_t)(fd-3)) : E_BADFD;
+    if(s->r[11]==809){
+        if(good)return stat_entry(s,0100444,fs->assets[asset-1].length,buf);
+        if(save)return stat_entry(s,0100600,save_length(fs->save),buf);
+        return asset==DIR_HANDLE ? stat_entry(s,040555,0,buf) : E_BADFD;
+    }
     if(s->r[11]!=802)return E_ARG;
     if(!count_out || !ppu_writable(s,count_out,8))return E_FAULT;
-    if(!good || !buf || buf>UINT32_MAX) {
+    if((!good && !save) || (save && fs->fd[fd-3].access==1)){
         (void)ppu_write(s,count_out,8,0);
-        return good ? E_FAULT : E_BADFD;
+        return E_BADFD;
+    }
+    if(!buf || buf>UINT32_MAX){
+        (void)ppu_write(s,count_out,8,0);
+        return E_FAULT;
     }
     size_t k=(size_t)(fd-3);
-    const CellAsset *a=&fs->assets[asset-1];
+    const CellSaveSlot *slot=fs->save;
+    const uint8_t *bytes=save ? (slot->pending ? slot->staged : slot->stable) : fs->assets[asset-1].bytes;
+    const size_t length=save ? save_length(slot) : fs->assets[asset-1].length;
     const uint64_t offset=fs->fd[k].offset;
-    size_t left=offset<a->length ? a->length-(size_t)offset : 0;
+    size_t left=offset<length ? length-(size_t)offset : 0;
     size_t n=left<65536 ? left : 65536; /* bounded single call; short read is allowed */
     if(want<n)n=(size_t)want;
     if(n && ((buf<count_out+8 && count_out<buf+n) ||
-             ppu_store_bytes(s,buf,a->bytes+(size_t)offset,n)!=PPU_OK)) {
+             ppu_store_bytes(s,buf,bytes+(size_t)offset,n)!=PPU_OK)) {
         (void)ppu_write(s,count_out,8,0);
         return E_FAULT;
     }

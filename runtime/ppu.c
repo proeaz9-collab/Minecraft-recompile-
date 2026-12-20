@@ -43,6 +43,12 @@ int ppu_read(PpuState *s,uint64_t ea,unsigned n,uint64_t *out) {
   for(unsigned i=0;i<n;i++) v=(v<<8)|p[i];
   *out=v; return PPU_OK;
 }
+int ppu_load_bytes(PpuState *s,uint64_t address,void *dst,size_t n) {
+  const uint8_t *p=locate_range(s,address,n,PPU_R);
+  if(!p||!dst)return PPU_MEMORY;
+  memcpy(dst,p,n);
+  return PPU_OK;
+}
 int ppu_store_bytes(PpuState *s,uint64_t address,const void *src,size_t n) {
   uint8_t *p=locate_range(s,address,n,PPU_W);
   if(!p||!src)return PPU_MEMORY;
