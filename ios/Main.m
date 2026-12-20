@@ -14,6 +14,7 @@
 #include "HomebrewMenu.h"
 #if TARGET_OS_SIMULATOR
 #include "PadAVFixture.h"
+#include "SceneInputRoute.h"
 #endif
 #include <math.h>
 
@@ -47,6 +48,8 @@
     UIImageView *_softwareCanvas;
     NSString *_sceneMarker,*_scanoutGuestHash;
     uint64_t _sequenceLeft;
+    HBSceneInputPhase _sceneInputPhase;
+    uint8_t _sequenceLeftPadX;
     unsigned _firstDisplayID; BOOL _isScanoutProbe,_advanceScanout,_isMarkerProbe;
     unsigned _markerStep; NSTimer *_markerTimer;
     BOOL _spuTextureProbe; NSTimer *_spuTextureTimer;
@@ -86,6 +89,13 @@
 #if TARGET_OS_SIMULATOR
     _isScanoutProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-scanout-test"];
     _padAVProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-pad-av-test"];
+    /* The bootstrap already executes a guest tick, before the Metal view is
+     * attached. Never publish an unrequested center frame for a scene probe. */
+    NSArray<NSString *> *sceneArgs=NSProcessInfo.processInfo.arguments;
+    if (!_isScanoutProbe && ![sceneArgs containsObject:@"--hb-depth-test"] &&
+        ([sceneArgs containsObject:@"--hb-scene-sequence"] || [sceneArgs containsObject:@"--hb-scene-left"]))
+        _sceneInputPhase=HB_SCENE_SCRIPT_LEFT;
+    else if ([sceneArgs containsObject:@"--hb-scene-right"]) _sceneInputPhase=HB_SCENE_SCRIPT_RIGHT;
 #endif
     _isDepthProbe=[NSProcessInfo.processInfo.arguments containsObject:@"--hb-depth-test"];
     self.view.backgroundColor=[UIColor colorWithRed:.035 green:.045 blue:.07 alpha:1];
@@ -216,6 +226,31 @@
 #endif
     }
     [self runGuestActivated:NO];
+#if HB_SAVE_PROBE && TARGET_OS_SIMULATOR
+    /* One operation per fresh process, through the same guest state and
+     * save callback as a physical tap. Do not write the save in the harness. */
+    NSArray<NSString *> *saveArgs=NSProcessInfo.processInfo.arguments;
+    const BOOL readProbe=[saveArgs containsObject:@"--hb-save-check-read"];
+    const BOOL writeProbe=[saveArgs containsObject:@"--hb-save-check-write"];
+    if (readProbe != writeProbe) {
+        const uint64_t initial=_result;
+        if (writeProbe && _machine.failure==PPU_OK && !_machine.guest.opened)
+            [self runGuestInput:hb_guest_input(.5f,.5f,true)];
+        NSURL *identityURL=[NSBundle.mainBundle URLForResource:@"save-probe-identity" withExtension:@"json"];
+        NSData *identity=identityURL ? [NSData dataWithContentsOfURL:identityURL] : nil;
+        id manifest=identity ? [NSJSONSerialization JSONObjectWithData:identity options:0 error:NULL] : nil;
+        if ([manifest isKindOfClass:NSDictionary.class]) {
+            NSDictionary *proof=@{@"app_pid":@(NSProcessInfo.processInfo.processIdentifier),
+                @"mode":writeProbe ? @"write" : @"read", @"guest_initial":@(initial),
+                @"guest_result":@(_result), @"guest_failure":@(_machine.failure),
+                @"guest_open":@((BOOL)_machine.guest.opened),
+                @"slot_exists":@(_machine.files.save->exists), @"slot_size":@(_machine.files.save->length),
+                @"identity":manifest};
+            NSData *json=[NSJSONSerialization dataWithJSONObject:proof options:0 error:NULL];
+            [json writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-save-proof.json"] atomically:YES];
+        }
+    }
+#endif
     id<MTLDevice> dev=MTLCreateSystemDefaultDevice();
 #if TARGET_OS_SIMULATOR
     if ((_vmxFrameDemo || _padAVProbe) && !dev) { _status.text=@"Original fixture needs a Metal device";return; }
@@ -423,6 +458,14 @@
         hb_touch(&_pointer,.05f,.5f);
         [self runGuestActivated:NO];
         _sequenceLeft=_isScanoutProbe ? _machine.queue.flips : _result;
+        _sequenceLeftPadX=_machine.pad.port0.last.left_x;
+        if (!_isDepthProbe && !_isScanoutProbe) {
+            NSDictionary *inputProof=@{@"app_pid":@(NSProcessInfo.processInfo.processIdentifier),
+                @"guest_frame":@(_result),@"public_gcm":@(_machine.queue.gcm),
+                @"guest_reported":@((BOOL)_machine.pad.port0.reported),@"left_report_axis":@(_sequenceLeftPadX)};
+            NSData *json=[NSJSONSerialization dataWithJSONObject:inputProof options:0 error:NULL];
+            [json writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"hb-scene-left-input.json"] atomically:YES];
+        }
         _firstDisplayID=_scanout.id;
         _sceneMarker=[NSTemporaryDirectory() stringByAppendingPathComponent:(_isScanoutProbe ? @"hb-scanout-step-2" : @"hb-scene-pan-right")];
     }
@@ -511,8 +554,12 @@
     [self runGuestInput:hb_guest_input(_pointer.x,_pointer.y,activated)];
 }
 - (void)runGuestInput:(uint32_t)input {
+    BOOL usePhysical=_usePhysicalPad && !_bundleMarker;
+#if TARGET_OS_SIMULATOR
+    HBSceneInputRoute route=hb_scene_input_route(_sceneInputPhase,input,usePhysical);
+    input=route.input; usePhysical=route.physical;
+#endif
     BOOL activated=(input>>24)!=0;
-    const BOOL usePhysical=_usePhysicalPad && !_bundleMarker;
     const HbPadSample *pad=usePhysical && _physicalConnected ? &_physicalSample : NULL;
     uint64_t padKey=usePhysical ? UINT64_C(1)<<48 : 0;
     if (pad) padKey|=(UINT64_C(1)<<49)|((uint64_t)pad->digital1<<40)|((uint64_t)pad->digital2<<32)|
@@ -662,7 +709,10 @@
 #if TARGET_OS_SIMULATOR
     BOOL verifyPan=_sceneMarker && [NSFileManager.defaultManager fileExistsAtPath:_sceneMarker];
     _advanceScanout=_isScanoutProbe && verifyPan;
-    if (verifyPan) hb_touch(&_pointer,.95f,.5f);
+    if (verifyPan) {
+        if (_sceneInputPhase==HB_SCENE_SCRIPT_LEFT) _sceneInputPhase=HB_SCENE_SCRIPT_RIGHT;
+        hb_touch(&_pointer,.95f,.5f);
+    }
 #endif
     [self runGuestActivated:(_bundleMarker ? pad.buttonA.isPressed : activated)];
 #if TARGET_OS_SIMULATOR
@@ -680,6 +730,7 @@
                     [NSString stringWithFormat:@"hb-scanout-step-%llu",flips+1]];
         }
         NSMutableDictionary *proof=[@{@"execution_environment":@"iOS Simulator",@"left_guest_frame":@(_sequenceLeft),@"right_guest_frame":@(_result),
+                              @"left_report_axis":@(_sequenceLeftPadX),@"right_report_axis":@(_machine.pad.port0.last.left_x),
                               @"queue_drains":@(_machine.queue.drains),@"queue_wraps":@(_machine.queue.wraps),
                               @"array_frames":@(_machine.queue.array_frames),@"vertices_fetched":@(_machine.queue.vertices_fetched),
                               @"indexed_frames":@(_machine.queue.indexed_frames),@"indices_fetched":@(_machine.queue.indices_fetched),

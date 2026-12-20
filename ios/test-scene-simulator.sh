@@ -41,6 +41,17 @@ for side in left right; do
             ok=true;break
         fi
     done
+    # Preserve input evidence even when a screenshot fails; no weaker image
+    # comparison or fallback is allowed.
+    if [[ "$side" == left ]]; then
+        cp "$data_dir/tmp/hb-scene-left-input.json" "$out/scene-left-input.json"
+        python3 - "$out/scene-left-input.json" "$pid" <<'CHECK_LEFT'
+import json,sys
+with open(sys.argv[1]) as f: p=json.load(f)
+assert p["app_pid"]==int(sys.argv[2]) and p["guest_frame"]>0 and p["public_gcm"],p
+assert p["guest_reported"] and p["left_report_axis"]==13,p
+CHECK_LEFT
+    fi
     "$ok"
 done
 cp "$data_dir/tmp/hb-scene-proof.json" "$out/guest-frame-sequence.json"
@@ -48,6 +59,7 @@ python3 - "$out/guest-frame-sequence.json" "$pid" <<'CHECK'
 import json,sys
 with open(sys.argv[1]) as f: p=json.load(f)
 assert p["app_pid"]==int(sys.argv[2]) and 0<p["left_guest_frame"]<p["right_guest_frame"], p
+assert (p["left_report_axis"],p["right_report_axis"])==(13,242), p
 assert p["queue_drains"]==p["right_guest_frame"] and p["queue_wraps"]>0 and p["public_gcm"] and p["queue_get"] in (4096+96,4096+192),p
 assert p["array_frames"]==p["queue_drains"] and p["vertices_fetched"]==207*p["array_frames"],p
 assert p["indexed_frames"]==p["array_frames"] and p["indices_fetched"]==p["vertices_fetched"],p

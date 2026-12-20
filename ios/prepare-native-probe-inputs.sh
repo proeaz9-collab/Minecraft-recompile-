@@ -13,3 +13,8 @@ HB_SPU_TEXTURE_CASE=mailbox HB_SPU_TEXTURE_INPUT_DIR="$out/mailbox" \
 mkdir "$out/pad-av"
 HB_PAD_AV_CHECK_PREPARATION=1 HB_PAD_AV_OUTPUT="$out/pad-av" \
     bash examples/test_psl1ght_pad_av.sh
+mkdir "$out/save-relaunch"
+HB_SAVE_OUTPUT="$out/save-relaunch" bash examples/test_psl1ght_save.sh
+HB_SAVE_PROBE=1 HB_SAVE_PREPARE_ONLY=1 HB_ELF="$out/save-relaunch/save.elf" \
+    bash ios/build-ipa.sh "$scratch/save-prepare"
+cmp "$out/save-relaunch/save.elf" "$scratch/save-prepare/save-prepared/save.elf"

@@ -667,3 +667,17 @@ backend syncs the temporary file before an atomic same-directory rename
 and attempts to sync the directory. This proves ordinary restart behavior,
 not durability after power loss. Unsupported flags and paths do not
 grant any access to host files.
+
+The separate CI job `ios-save-relaunch` uses the original Linux-proven ELF
+from the fixture producer. On an Apple-silicon Mac with Xcode, the same
+command is:
+
+    HB_SAVE_ELF=/absolute/path/save.elf bash ios/test-save-relaunch-simulator.sh
+
+It makes its own empty iPhone Simulator, installs once, and terminates the
+app between five separately checked PIDs. The same container must read
+0, write 1, read 1, write 2, and read 2. Each process reports its exact
+original ELF identity. A separate checker verifies the save bytes and
+initial/restored counts; no harness step creates or replaces the save.
+The job publishes proof JSON, not a Minecraft world or a physical-device
+claim. Existing scene screenshot thresholds and reference remain unchanged.

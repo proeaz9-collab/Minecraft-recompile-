@@ -149,6 +149,15 @@ if [[ "$save_probe" == 1 ]];then
         echo 'Save probe needs a separate original readable ELF.' >&2;exit 2
     fi
     entry_format=opd32;bind_sysfs=1
+    python3 -B - "$elf" "$app/save-probe-identity.json" <<'SAVE_IDENTITY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+source, output = map(Path, sys.argv[1:])
+output.write_text(json.dumps({"profile":"homebrew-save-relaunch",
+                              "elf_sha256":hashlib.sha256(source.read_bytes()).hexdigest()})+"\n")
+SAVE_IDENTITY
 elif [[ "$save_probe" != 0 ]];then
     echo 'HB_SAVE_PROBE must be 0 or 1.' >&2;exit 2
 fi
@@ -164,7 +173,7 @@ fi
 python3 tools/ppu_aot.py "$elf" "${translate_options[@]}" -o "$tmp/guest.c"
 if [[ "$save_prepare" == 1 ]];then
     mkdir "$out/save-prepared"
-    install -m 644 "$tmp/guest.c" "$elf" "$out/save-prepared"
+    install -m 644 "$tmp/guest.c" "$elf" "$app/save-probe-identity.json" "$out/save-prepared"
     printf '%s\n' 'Prepared save probe C and original ELF only: no Apple binary or IPA.'
     exit 0
 fi

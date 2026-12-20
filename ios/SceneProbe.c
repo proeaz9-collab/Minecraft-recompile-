@@ -1,4 +1,5 @@
 #include "GuestBridge.h"
+#include "SceneInputRoute.h"
 #include "RSXScene.h"
 #include <assert.h>
 #if defined(EXPECT_ASSETS) || defined(EXPECT_QUEUE_FAULT) || defined(EXPECT_ASSET_REJECT)
@@ -83,6 +84,31 @@ int main(void) {
         assert(first.scene.v[i].x==(float)words[0] && first.scene.v[i].y==(float)words[1] && first.scene.v[i].argb==words[2]);
     }
     uint64_t color=0;assert(ppu_read(&m.guest.cpu,m.queue.base+0x1008+12*first_index,4,&color)==PPU_OK && color==0xf9cd83ff);
+#endif
+#ifdef EXPECT_GCM
+    /* #29: a live, centered controller shadows the scripted camera when
+     * input ownership is not explicit. Reproduce it through this same ELF. */
+    HbPadSample idle=hb_guest_gamepad(0,0,0,0,0,0);
+    uint32_t live=hb_guest_input(.05f,.5f,false);
+    HBSceneInputPhase phases[]={HB_SCENE_LIVE,HB_SCENE_SCRIPT_LEFT,HB_SCENE_SCRIPT_LEFT,
+                                HB_SCENE_SCRIPT_RIGHT,HB_SCENE_SCRIPT_RIGHT,HB_SCENE_LIVE};
+    const int shifts[]={8,0,0,15,15,8};
+    const int axes[]={128,13,13,242,242,128};
+    for (unsigned k=0;k<sizeof phases/sizeof phases[0];k++) {
+        /* A noisy live pointer/activation and centered physical pad must not
+         * displace either scripted phase, including subsequent draw ticks. */
+        HBSceneInputRoute route=hb_scene_input_route(phases[k],k%2 ? hb_guest_input(.7,.1,true) : live,true);
+        HBGuestEffects out={0};
+        int rc=route.physical ? hb_machine_frame_with_pad(&m,10000,route.input,&idle,&result,&out)
+                              : hb_machine_frame(&m,10000,route.input,&result,&out);
+        assert(rc==PPU_OK && out.has_scene && out.scene.count==first.scene.count);
+        assert(m.pad.port0.last.left_x==axes[k]);
+        for(unsigned j=0;j<out.scene.count;j++)
+            assert(out.scene.v[j].x==first.scene.v[j].x+shifts[k] &&
+                   out.scene.v[j].y==first.scene.v[j].y && out.scene.v[j].argb==first.scene.v[j].argb);
+    }
+    HBSceneInputRoute touch=hb_scene_input_route(HB_SCENE_LIVE,live,false);
+    assert(!touch.physical && touch.input==live);
 #endif
     uint32_t original=first.scene.v[0].argb;
     assert(original==0xfff9cd83);

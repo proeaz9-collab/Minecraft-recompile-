@@ -1011,7 +1011,7 @@ native app-generated PCM and distinguishes scheduling from audible output.
 Only the Linux producer and offline checks ran here; no Apple, GitHub
 Actions or physical device was used for this checkpoint.
 
-### Save/relaunch: one original homebrew slot (local)
+75. **Local: save/relaunch in one original homebrew slot.**
 - Original public `sys_fs` fixture writes a bounded record with a seek-created
   zero gap; independently launched hosts restore counts 1 and 2 from the same
   private host file. ARM64/QEMU and x86-64 recover the identical 16 bytes.
@@ -1020,3 +1020,12 @@ Actions or physical device was used for this checkpoint.
 - The dedicated Apple profile uses app-private Application Support. Linux
   verifies preparation and persistence, not Apple installation, phone
   gameplay, the PS3 savedata library or Minecraft world saves.
+
+76. **Local integration: lock scene input ownership and schedule save relaunch.**
+The scene probe now takes exclusive ownership of synthetic camera input from
+the bootstrap frame through both expected public pad axes (13 and 242).
+The screenshot reference and tolerance are unchanged. A separate Apple job
+builds the original Linux-checked save ELF and requires real process
+termination and restore over five launches (0, 1, 1, 2, 2), with distinct
+PIDs and byte verification in one installed container. This checkpoint
+prepares the two Apple proofs; they still require a real Simulator run.
