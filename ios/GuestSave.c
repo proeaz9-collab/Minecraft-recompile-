@@ -1,4 +1,9 @@
+/* Darwin hides O_NOFOLLOW in its strict POSIX namespace. Request the
+ * SDK extension before any system header; Linux keeps POSIX.1-2008. */
 #define _POSIX_C_SOURCE 200809L
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
 #include "GuestSave.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -6,6 +11,9 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+_Static_assert(O_NOFOLLOW != 0 && AT_SYMLINK_NOFOLLOW != 0,
+               "Save storage requires real no-follow flags");
 
 struct HBSaveDirectory { CellSaveSlot slot; CellFs *owner; int fd; };
 static const char final_name[]="state.bin";

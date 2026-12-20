@@ -42,6 +42,8 @@ test "$(hb_abi_run ./run commit-fails backend-control)" = "write refused"
 test "$(cat backend-control/protected-local-control)" = untouched
 test -L backend-control/state.bin
 test "$(hb_abi_run ./run reject backend-control)" = rejected
+ln -s save-root linked-root
+test "$(hb_abi_run ./run reject linked-root)" = rejected
 test -z "$(find . -name '.stage-*' -print)"
 python3 -B - <<'PY'
 from pathlib import Path
