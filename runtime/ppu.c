@@ -19,6 +19,7 @@ int ppu_map(PpuState *s,uint32_t base,uint32_t size,unsigned flags,const uint8_t
 void ppu_drop(PpuState *s){
   if(s){
     s->reservation_width=0;while(s->count)free(s->regions[--s->count].bytes);
+    for(unsigned i=0;i<PPU_SPU_GROUP_CAP;i++)free(s->spu_groups.slots[i].execution);
     for(unsigned i=0;i<PPU_SPU_IMAGES_MAX;i++)free(s->spu_groups.images[i].elf);
     s->spu_groups=(PpuSpuGroups){0};
   }

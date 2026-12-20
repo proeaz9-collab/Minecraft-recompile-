@@ -947,3 +947,14 @@ cutouts. Portable x86‑64/ARM64-QEMU verification is separate from the
 Simulator script and the physical-iPhone evidence workflow. Only the
 portable path was run here; native build, signing and Apple execution
 still need the appropriate hardware and tools.
+
+69. **Local: public PPU mailbox resumes a staged two-SPU DMA chain.**
+An original PPC64 guest starts a normal group, sends an effective address
+and release word via LV2 190, and queues four words for the second worker.
+The second SPU reads the first worker's staged PUT, performs its own update,
+and publishes both writes only after valid exits. The baseline stops at
+the previously unhandled syscall; the new fixture checks all output lanes
+and guard words, FIFO saturation, rollback after the second PUT, the PPU
+reservation, and the unchanged aggregate instruction budget across waits.
+The single-owner profile does not model interrupt-driven scheduling or
+concurrent groups. No Apple or game executable was used for this change.

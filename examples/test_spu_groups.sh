@@ -6,6 +6,7 @@ sdk="$(cd "$sdk" && pwd)"
 python3 -B tools/fetch_psl1ght_fixture.py "$sdk"
 d="$(mktemp -d)";trap 'rm -rf "$d"' EXIT
 as="${PPC_AS:-powerpc64-linux-gnu-as}";ld="${PPC_LD:-powerpc64-linux-gnu-ld}"
+group_cflags=()
 case "${HB_GROUP_CASE:-groups}" in
     groups) source=examples/spu_groups_homebrew.c; probe=examples/spu_groups_probe.c; run_args=() ;;
     image)
@@ -23,9 +24,15 @@ case "${HB_GROUP_CASE:-groups}" in
         python3 -B examples/make_spu_dma_fixture.py "$d"
         run_args=("$d")
         ;;
-    *) echo 'HB_GROUP_CASE must be groups, image, run or dma' >&2;exit 2 ;;
+    mailbox)
+        group_cflags=(-mno-altivec)
+        source=examples/spu_mailbox_homebrew.c;probe=examples/spu_mailbox_probe.c
+        python3 -B examples/make_spu_mailbox_fixture.py "$d"
+        run_args=("$d")
+        ;;
+    *) echo 'HB_GROUP_CASE must be groups, image, run, dma or mailbox' >&2;exit 2 ;;
 esac
-"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 -O1 -ffreestanding -fno-addrsig \
+"${PPC_CLANG:-clang}" --target=powerpc64-linux-gnu -mabi=elfv1 -mcpu=970 "${group_cflags[@]}" -O1 -ffreestanding -fno-addrsig \
     -fno-stack-protector -fno-pic -Dguest_entry=_initialize -S "$source" -o "$d/group.s"
 grep -Eq '[[:space:]]sc([[:space:]]|$)' "$d/group.s"
 "$as" -a64 "$d/group.s" -o "$d/group.o"

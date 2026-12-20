@@ -15,6 +15,12 @@
 #define E_NO_MEM   UINT32_C(0x80010004)
 #define E_FAULT    UINT32_C(0x8001000d)
 #define E_ALIGN    UINT32_C(0x80010010)
+#define E_BUSY     UINT32_C(0x8001000a)
+
+static bool group_executing(const PpuSpuGroups *book){
+    for(unsigned i=0;i<PPU_SPU_GROUP_CAP;i++)if(book->slots[i].execution)return true;
+    return false;
+}
 
 static uint32_t available(const PpuState *s) {
     uint32_t left=HEAP_LIMIT;
@@ -60,6 +66,8 @@ static uint32_t release(PpuState *s,uint64_t addr) {
     for(unsigned i=0;i<s->count;i++) {
         PpuRegion *r=&s->regions[i];
         if(r->lv2_heap && r->base==addr) {
+            /* Do not replace a mapping under a suspended DMA transaction. */
+            if(group_executing(&s->spu_groups))return E_BUSY;
             ppu_invalidate_reservation(s,addr,r->size);
             free(r->bytes);
             *r=s->regions[--s->count];
@@ -70,10 +78,9 @@ static uint32_t release(PpuState *s,uint64_t addr) {
 }
 
 /* PSL1GHT sys/spu.h: compact group attribute {nsize, name, type}.
- * Normal groups only; no raw SPU, memory container, threads, or scheduling. */
+ * Normal groups only; no raw SPU, memory containers or parallel scheduling. */
 #define E_AGAIN UINT32_C(0x80010001)
 #define E_NO_SUCH UINT32_C(0x80010005)
-#define E_BUSY UINT32_C(0x8001000a)
 #define E_TIMEOUT UINT32_C(0x8001000b)
 #define E_STATE UINT32_C(0x8001000f)
 
@@ -206,51 +213,106 @@ static uint32_t spu_thread_prepare(PpuState *s){
     return 0;
 }
 
-/* One bounded cooperative run, with fresh local stores and staged guest
- * DMA plus completion statuses. No guest writes publish on a failed group. */
+/* At most one resident normal group per PPU. Members run serially; only
+ * an empty inbound mailbox parks the current worker between syscalls. The
+ * counter and shared DMA overlay survive the wait, not just the arguments. */
 enum { SPU_GROUP_BUDGET=1024, SPU_THREAD_EXIT=0x102, SPU_GROUP_ALL_EXIT=2 };
+typedef struct PpuSpuExecution {
+    Spu worker;
+    GroupDma dma;
+    uint32_t status[PPU_SPU_THREADS_MAX];
+    uint32_t mailbox[PPU_SPU_THREADS_MAX][SPU_IN_CAPACITY];
+    unsigned mailbox_count[PPU_SPU_THREADS_MAX];
+    unsigned active, remaining;
+    bool loaded;
+} PpuSpuExecution;
 
-static uint32_t start_prepared(PpuState *ppu,PpuSpuGroup *g){
-    PpuSpuGroups *book=&ppu->spu_groups;
-    if(g->awaiting_join)return E_BUSY;
+static uint32_t finish_group(PpuSpuGroup *g,uint32_t err){
+    PpuSpuExecution *x=g->execution;
+    if(!err && !group_dma_commit(&x->dma))err=E_FAULT;
+    if(!err){
+        for(unsigned i=0;i<g->threads;i++){
+            g->ready[i].exit_status=x->status[i];
+            g->ready[i].exit_ready=1;
+        }
+        g->awaiting_join=1;
+    }
+    g->execution=NULL;
+    free(x);
+    return err;
+}
+
+static uint32_t run_group(PpuSpuGroups *book,PpuSpuGroup *g){
+    PpuSpuExecution *x=g->execution;
+    Spu *worker=&x->worker;
+    for(;x->active<g->threads;x->active++,x->loaded=false){
+        const unsigned i=x->active;
+        if(!x->loaded){
+            const PpuSpuThread *thread=&g->ready[i];
+            const PpuSpuImage *img=&book->images[thread->image-1];
+            if(spu_load_elf(worker,img->elf,img->length)!=SPU_ELF_OK)return finish_group(g,E_NO_EXEC);
+            /* r3-r6 receive each 64-bit argument in the preferred doubleword. */
+            for(unsigned n=0;n<4;n++){
+                worker->reg[3+n][0]=(uint32_t)(thread->args[n]>>32);
+                worker->reg[3+n][1]=(uint32_t)thread->args[n];
+            }
+            for(unsigned n=0;n<x->mailbox_count[i];n++)
+                if(!spu_send(worker,x->mailbox[i][n]))return finish_group(g,E_STATE);
+            spu_attach_dma_with_list(worker,group_dma_resolve,group_dma_stage_list,&x->dma);
+            spu_enable_cooperative_list_resume(worker,true);
+            x->remaining=SPU_GROUP_BUDGET;
+            x->loaded=true;
+        }
+        SpuResult r=SPU_CONTINUE;
+        while(x->remaining && r==SPU_CONTINUE){
+            r=spu_step(worker);
+            if(r==SPU_WAIT_INPUT)return 0; /* PC is unchanged; do not spend budget. */
+            x->remaining--;
+        }
+        if(r==SPU_CONTINUE)return finish_group(g,E_TIMEOUT);
+        if(r!=SPU_STOPPED || worker->stop_code!=SPU_THREAD_EXIT || spu_has_pending_dma(worker) ||
+           !spu_receive(worker,&x->status[i]))return finish_group(g,E_STATE);
+    }
+    return finish_group(g,0);
+}
+
+static uint32_t start_prepared(PpuState *s,PpuSpuGroup *g){
+    PpuSpuGroups *book=&s->spu_groups;
+    if(g->awaiting_join || group_executing(book))return E_BUSY;
     for(unsigned i=0;i<g->threads;i++)if(!g->ready[i].id || !g->ready[i].image)return E_STATE;
-    Spu *worker=calloc(1,sizeof *worker);
-    GroupDma *tx=calloc(1,sizeof *tx);
-    if(!worker || !tx){free(worker);free(tx);return E_NO_MEM;}
-    tx->ppu=ppu;
-    uint32_t status[PPU_SPU_THREADS_MAX],err=0;
-    for(unsigned i=0;i<g->threads;i++){
-        const PpuSpuThread *thread=&g->ready[i];
-        const PpuSpuImage *img=&book->images[thread->image-1];
-        if(spu_load_elf(worker,img->elf,img->length)!=SPU_ELF_OK){err=E_NO_EXEC;break;}
-        /* r3-r6 receive each 64-bit argument in their most significant
-         * doubleword. This runtime numbers guest words MSW first. */
-        for(unsigned n=0;n<4;n++){
-            worker->reg[3+n][0]=(uint32_t)(thread->args[n]>>32);
-            worker->reg[3+n][1]=(uint32_t)thread->args[n];
-        }
-        spu_attach_dma_with_list(worker,group_dma_resolve,group_dma_stage_list,tx);
-        spu_enable_cooperative_list_resume(worker,true);
-        const SpuResult run=spu_run(worker,SPU_GROUP_BUDGET);
-        if(run==SPU_BUDGET){err=E_TIMEOUT;break;}
-        if(run!=SPU_STOPPED || worker->stop_code!=SPU_THREAD_EXIT || spu_has_pending_dma(worker) ||
-           !spu_receive(worker,&status[i])){
-            err=E_STATE;break;
+    PpuSpuExecution *x=calloc(1,sizeof *x);
+    if(!x)return E_NO_MEM;
+    for(unsigned i=0;i<g->threads;i++)g->ready[i].exit_ready=0;
+    x->dma.ppu=s;
+    g->execution=x;
+    return run_group(book,g);
+}
+
+static uint32_t write_mailbox(PpuSpuGroups *book,uint64_t id,uint32_t word){
+    for(unsigned i=0;i<PPU_SPU_GROUP_CAP;i++){
+        PpuSpuGroup *g=&book->slots[i];
+        for(unsigned n=0;g->id && n<g->threads;n++){
+            if(!id || g->ready[n].id!=id)continue;
+            PpuSpuExecution *x=g->execution;
+            if(!x || n<x->active)return E_STATE;
+            if(n==x->active){
+                if(!spu_send(&x->worker,word))return E_AGAIN;
+                return run_group(book,g);
+            }
+            /* A later member's staged mailbox is a bounded FIFO. Unlike
+             * hardware overflow (which may lose words), refuse here. */
+            unsigned count=x->mailbox_count[n];
+            if(count==SPU_IN_CAPACITY)return E_AGAIN;
+            x->mailbox[n][count]=word;
+            x->mailbox_count[n]=count+1;
+            return 0;
         }
     }
-    free(worker);
-    if(!err && !group_dma_commit(tx))err=E_FAULT;
-    free(tx);
-    if(err)return err;
-    for(unsigned i=0;i<g->threads;i++){
-        g->ready[i].exit_status=status[i];
-        g->ready[i].exit_ready=1;
-    }
-    g->awaiting_join=1;
-    return 0;
+    return E_NO_SUCH;
 }
 
 static uint32_t join_prepared(PpuState *s,PpuSpuGroup *g,uint64_t cause,uint64_t status){
+    if(g->execution)return E_BUSY; /* No second PPE thread can finish a wait. */
     if(!g->awaiting_join)return E_STATE;
     if(!cause || !status || ((cause|status)&3) ||
        !ppu_writable(s,cause,4) || !ppu_writable(s,status,4))return E_FAULT;
@@ -304,7 +366,7 @@ static uint32_t spu_groups_call(PpuState *s){
     if(op==173)return start_prepared(s,g);
     if(op==178)return join_prepared(s,g,second,s->r[5]);
     if(op==171){
-        if(g->awaiting_join)return E_BUSY;
+        if(g->execution || g->awaiting_join)return E_BUSY;
         for(unsigned i=0;i<g->threads;i++)if(g->ready[i].image){
             PpuSpuImage *im=&book->images[g->ready[i].image-1];
             im->refs--;collect_image(im);
@@ -325,6 +387,7 @@ int ppu_lv2_dispatch(PpuState *s, void *context) {
         case 155: case 156: case 158: err=spu_image_call(s,context);break;
         case 165: err=exit_status(s,s->r[3],s->r[4]);break;
         case 172: err=spu_thread_prepare(s);break;
+        case 190: err=write_mailbox(&s->spu_groups,s->r[3],(uint32_t)s->r[4]);break;
         case 169: case 170: case 171: case 173: case 178: case 179: case 180: err=spu_groups_call(s);break;
         case 801: case 802: case 804: case 805: case 806: case 807:
         case 808: case 809: case 818: err=cell_fs_call(s,context); break;

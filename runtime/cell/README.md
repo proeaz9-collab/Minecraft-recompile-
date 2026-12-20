@@ -2,7 +2,7 @@
 Run `sh runtime/cell/test.sh` from the project root. The core is standard C11, no JIT or platform dependencies. This directory is not a PS3 firmware or a complete Cell library.
 
 ## SPU
-Allocate a `Spu` on the heap or in static storage. Call `spu_reset`, then `spu_load` for your own big-endian raw SPU instructions and data. Set the public `pc` to the aligned entry address if it is not zero. `spu_run(s, n)` grants at most n instructions before yielding. For a plain executable rather than raw instruction bytes, see the separate SPU ELF loader below. No PPU-side thread manager is implemented here.
+Allocate a `Spu` on the heap or in static storage. Call `spu_reset`, then `spu_load` for your own big-endian raw SPU instructions and data. Set the public `pc` to the aligned entry address if it is not zero. `spu_run(s, n)` grants at most n instructions before yielding. For a plain executable rather than raw instruction bytes, see the separate SPU ELF loader below. The standalone interpreter does not schedule threads; the PPU-side LV2 group adapter is described below.
 
 Implemented: 128 × 128-bit registers; preferred scalar slot (word 0); 256 KiB byte-addressable local store; big-endian fetch and quadword transfers; aligned/wrapped architectural local-store addresses; explicit mailbox backpressure. Mnemonics: **stop, lnop, nop, il, ilhu, iohl, a, ai, sf, and, or, xor, ceq, lqd, stqd, brz, brnz, br, rdch, wrch, rchcnt**. No floating point, byte shuffles, interrupts, signal channels or full SPU ISA. Instructions outside the subset return an error instead of silently succeeding.
 
@@ -48,6 +48,34 @@ GETL/GETLB/GETLF and PUTL/PUTLB/PUTLF use an 8-byte-aligned local list (8 bytes 
 The bounded LV2 group runner opts into one in-flight GET or PUT list per worker. Each segment ends after the next stall-marked element or the last element (whose stall flag is ignored). The interpreter validates and transfers the segment before raising the list-stall event (0x02); it does not inspect later descriptors until the guest writes the matching tag ID to channel 26. The guest can edit unread entries or skip one by setting its size to zero without moving the local cursor. Channel 25 consumes the stall notification separately; the tag remains incomplete until the whole list finishes.
 
 GET segments update local store. PUT segments add ordered writes to the private LV2 group DMA overlay, not directly to PPU memory. The immediate PPU adapter does not opt into PUT stalls. A resumed fault or STOP with unfinished DMA rejects the whole group; no staged bytes, reservation invalidation or exit state reach the PPU. The interpreter does not run a second command during the pause or schedule another worker to run alongside it. This is a transactional homebrew model, not hardware visibility or full asynchronous scheduling. See [Cell Broadband Engine Architecture 1.02, §§7.4 and 9.3](https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf).
+
+## PPU-to-SPU mailbox for normal groups
+
+[PSL1GHT's `sysSpuThreadWriteMb`](https://github.com/ps3dev/PSL1GHT/blob/bc995bd131c0979335786cde7d0d91036bf44b61/ppu/include/sys/spu.h)
+uses LV2 syscall 190. The PPU can start a normal group, write a 32-bit
+word to the enabled worker and resume its blocked `rdch` from the same
+PC. A later worker has a four-word FIFO until it is scheduled. The profile
+returns `EAGAIN` when that FIFO is full, rather than simulating
+[hardware overrun](https://arcm.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/accessibility/sdkpt/cbet_3mailb.html).
+Writes before start and to already-exited members return `ESTAT`.
+
+Only one group can be resident per PPU, with a single SPU running at a
+time. While a group is parked, start/destroy of that group, joins and
+freeing LV2 heap mappings return `EBUSY` rather than blocking the sole PPE.
+Normal PPU reads and writes can continue. The original instruction
+budget, registers, local store and unpublished DMA writes survive the
+wait. A fault or exhausted budget is reported by the callback that
+resumes the worker and discards the entire group. The last successful
+worker publishes staged writes and exit words together. Closing the
+session discards a parked worker. Interrupts, general event waits, concurrent
+groups and exact LV2 scheduling/error timing are not modeled.
+
+Check the original compiled PPU fixture and its three clear SPU ELFs with
+`HB_GROUP_CASE=mailbox bash examples/test_spu_groups.sh` and the pinned
+`HB_PSL1GHT_CACHE`. The fixture verifies FIFO order, startup and error
+states, chained GET/PUT, no intermediate publication, rollback and
+reservation preservation, budget across two waits, and closing a resident
+session. It does not run on Apple or physical Cell hardware.
 
 ## LV2 query profile
 `cell_lv2_call(syscall_no, gpr)` accepts synthetic single-process homebrew queries: getpid (1, returns virtual PID 1), getppid (18, no parent), and timebase frequency (147, 79,800,000 ticks/sec). Returns 0 when handled, storing the result in guest r3; unknown syscall numbers return 1 to the host without modifying any register. The PPU AOT host can pass `ppu_lv2_dispatch` (see `ppu_lv2.h`) as its syscall callback; it reads the ID from guest r11 and reports `PPU_SYSCALL` on unknown calls. There is no live clock/process scheduler, host filesystem, PRX resolver, or retail sysmodule implementation.

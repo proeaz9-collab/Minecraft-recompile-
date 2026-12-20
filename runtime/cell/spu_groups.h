@@ -8,8 +8,10 @@ typedef struct {
     uint32_t id,image,exit_ready,exit_status;
     uint64_t args[4];
 } PpuSpuThread;
+struct PpuSpuExecution;
 typedef struct {
     uint32_t id,threads,priority,awaiting_join;
+    struct PpuSpuExecution *execution;
     PpuSpuThread ready[PPU_SPU_THREADS_MAX];
 } PpuSpuGroup;
 typedef struct {
