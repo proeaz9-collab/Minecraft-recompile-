@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path
 
 from scanout_assets import MANIFEST, identity, read_guest
-from verify_frame_timing_report import TIMING_BUNDLE, TIMING_MANIFEST, check_identity
+from verify_frame_timing_report import TIMING_BUNDLE, TIMING_MANIFEST, check_identity, check_timing_plist
 
 PAYLOAD = "Payload/"
 APP = PAYLOAD + "HomebrewAOT.app/"
@@ -129,8 +129,7 @@ def verify(ipa, scanout_elf=None, *, timing_identity=None):
                                   APP + "build-info.json"}
             if not required <= seen or seen - allowed:
                 raise ValueError("timing IPA has missing or unexpected scene resources")
-            if identifier != TIMING_BUNDLE or info.get("UIFileSharingEnabled") is not True:
-                raise ValueError("timing IPA needs its separate bundle ID and Documents file sharing")
+            timing_files = check_timing_plist(info)
             expected = json.loads(timing_identity.read_text())
             check_identity(expected)
             if json.loads(read_small(archive, APP + TIMING_MANIFEST)) != expected:
@@ -154,6 +153,7 @@ def verify(ipa, scanout_elf=None, *, timing_identity=None):
               "scanout": scanout}
     if timing_identity is not None:
         report["timing_identity"] = expected
+        report["timing_files"] = timing_files
     return report
 
 

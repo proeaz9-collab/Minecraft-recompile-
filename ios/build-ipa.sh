@@ -326,6 +326,7 @@ if [[ "$frame_timing" == 1 ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.timing "$app/Info.plist"
     plutil -replace CFBundleDisplayName -string 'Homebrew Timing' "$app/Info.plist"
     plutil -insert UIFileSharingEnabled -bool YES "$app/Info.plist"
+    plutil -insert LSSupportsOpeningDocumentsInPlace -bool YES "$app/Info.plist"
 elif [[ "$save_probe" == 1 ]];then
     plutil -replace CFBundleIdentifier -string dev.homebrew.ppuaot.saveprobe "$app/Info.plist"
     plutil -replace CFBundleDisplayName -string 'Homebrew Save Probe' "$app/Info.plist"

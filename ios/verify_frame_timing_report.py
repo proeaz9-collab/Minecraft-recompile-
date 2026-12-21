@@ -9,6 +9,16 @@ import re
 
 TIMING_BUNDLE = "dev.homebrew.ppuaot.timing"
 TIMING_MANIFEST = "frame-timing-identity.json"
+TIMING_DOCUMENT_KEYS = ("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace")
+
+
+def check_timing_plist(info):
+    if info.get("CFBundleIdentifier") != TIMING_BUNDLE:
+        raise ValueError("timing app needs its separate bundle ID")
+    for key in TIMING_DOCUMENT_KEYS:
+        if info.get(key) is not True:
+            raise ValueError(f"timing app needs {key} = true for Files app access")
+    return {key: info[key] for key in TIMING_DOCUMENT_KEYS}
 
 
 def check_identity(expected_identity):

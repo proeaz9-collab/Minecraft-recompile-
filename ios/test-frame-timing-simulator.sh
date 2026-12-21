@@ -29,16 +29,17 @@ if grep -Eq '^_hb_frame_timing_(add|summary)$' "$out/normal.symbols";then
 fi
 grep -Fx _hb_frame_timing_add "$out/timing.symbols"
 grep -Fx _hb_frame_timing_summary "$out/timing.symbols"
-python3 - "$normal" "$app" <<'PY'
+python3 -B - "$normal" "$app" <<'PY'
 from pathlib import Path
 import plistlib,sys
+from ios.verify_frame_timing_report import TIMING_DOCUMENT_KEYS, check_timing_plist
 normal,app=map(Path,sys.argv[1:])
 def plist(path):return plistlib.loads((path/"Info.plist").read_bytes())
 a,b=plist(normal),plist(app)
-assert a["CFBundleIdentifier"]=="dev.homebrew.ppuaot" and not a.get("UIFileSharingEnabled",False)
-assert b["CFBundleIdentifier"]=="dev.homebrew.ppuaot.timing" and b["UIFileSharingEnabled"] is True
+assert a["CFBundleIdentifier"]=="dev.homebrew.ppuaot" and not any(key in a for key in TIMING_DOCUMENT_KEYS)
+check_timing_plist(b)
 assert not (normal/"frame-timing-identity.json").exists() and (app/"frame-timing-identity.json").is_file()
-print("Ordinary app uses its existing bundle ID and has no timing identity or file sharing.")
+print("Ordinary app has no timing identity or file sharing; opt-in app has both Files access keys.")
 PY
 xcrun simctl list -j devices available > "$out/available-simulators.json"
 read -r type runtime <<< "$(python3 - "$out/available-simulators.json" <<'PY'

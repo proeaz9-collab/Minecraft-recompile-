@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "ios"))
 from scanout_assets import ELF_PREFIX, PPC64_EXEC, MANIFEST, identity
-from verify_frame_timing_report import TIMING_BUNDLE, TIMING_MANIFEST
+from verify_frame_timing_report import TIMING_BUNDLE, TIMING_DOCUMENT_KEYS, TIMING_MANIFEST
 from verify_unsigned_ipa import APP, EXECUTABLE, verify
 
 
@@ -54,6 +54,9 @@ class UnsignedIpaTest(unittest.TestCase):
         self.assertEqual(report["platform"], "iPhoneOS")
         self.assertEqual(report["architecture"], "arm64")
         self.assertTrue(report["unsigned"])
+        self.assertNotIn("timing_files", report)
+        info = plistlib.loads((ROOT / "ios" / "Info.plist").read_bytes())
+        self.assertTrue(all(key not in info for key in TIMING_DOCUMENT_KEYS))
 
     def test_simulator_macho_with_device_plist_is_rejected(self):
         write_package(self.ipa, make_test_image(platform=7))
@@ -117,9 +120,11 @@ class TimingIpaTest(unittest.TestCase):
             "RSXScene.metallib": b"synthetic data, not executable GPU code",
         }
 
-    def package(self, image=None, resources=None, **overrides):
-        plist = {"CFBundleIdentifier": TIMING_BUNDLE, "UIFileSharingEnabled": True}
+    def package(self, image=None, resources=None, omit=(), **overrides):
+        plist = {"CFBundleIdentifier": TIMING_BUNDLE, **dict.fromkeys(TIMING_DOCUMENT_KEYS, True)}
         plist.update(overrides)
+        for key in omit:
+            plist.pop(key)
         write_package(self.ipa, image=image, **plist, suffix=[
             (APP + name, data)
             for name, data in (self.resources if resources is None else resources).items()
@@ -138,6 +143,7 @@ class TimingIpaTest(unittest.TestCase):
         self.assertEqual(report["architecture"], "arm64")
         self.assertTrue(report["unsigned"])
         self.assertEqual(report["timing_identity"], self.expected)
+        self.assertEqual(report["timing_files"], dict.fromkeys(TIMING_DOCUMENT_KEYS, True))
 
     def test_rejects_timing_with_wrong_platform_or_signature(self):
         for image, reason in [(make_test_image(platform=7), "not Simulator"),
@@ -150,13 +156,25 @@ class TimingIpaTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "signing or provisioning"):
             self.audit()
 
-    def test_timing_has_own_bundle_id_and_file_sharing(self):
-        for plist in [{"CFBundleIdentifier": "dev.homebrew.ppuaot"},
-                      {"UIFileSharingEnabled": False}]:
-            with self.subTest(plist=plist):
-                self.package(**plist)
-                with self.assertRaisesRegex(ValueError, "separate bundle ID"):
+    def test_timing_has_own_bundle_id(self):
+        self.package(CFBundleIdentifier="dev.homebrew.ppuaot")
+        with self.assertRaisesRegex(ValueError, "separate bundle ID"):
+            self.audit()
+
+    def test_timing_rejects_each_missing_files_key(self):
+        for key in TIMING_DOCUMENT_KEYS:
+            with self.subTest(key=key):
+                self.package(omit=(key,))
+                with self.assertRaisesRegex(ValueError, key):
                     self.audit()
+
+    def test_timing_requires_boolean_true_files_keys(self):
+        for key in TIMING_DOCUMENT_KEYS:
+            for value in (False, 1, "YES"):
+                with self.subTest(key=key, value=value):
+                    self.package(**{key: value})
+                    with self.assertRaisesRegex(ValueError, key):
+                        self.audit()
 
     def test_timing_rejects_wrong_expected_manifest_and_substituted_mesh(self):
         self.package()
